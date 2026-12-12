@@ -14,7 +14,7 @@ public static class UiChecks
     public static List<GeometryCheck> Run(string output, string basePath)
     {
         var checks = new List<GeometryCheck>(); var db = Path.Combine(Path.GetTempPath(), $"snapquest-ui-{Guid.NewGuid():N}.db"); var store = new LocalStore(db);
-        try { Profiles(checks, store, output, basePath); Templates(checks, store, output, basePath); Crop(checks, store, output, basePath); }
+        try { PrinterDriver.SetOptions("Test printer", PrintSettingsChecks.FakeDriver()); Profiles(checks, store, output, basePath); Settings(checks, output, basePath); Quick(checks, output, basePath); Templates(checks, store, output, basePath); Crop(checks, store, output, basePath); }
         catch (Exception ex) { checks.Add(new("Screen workflow", false, ex.ToString())); }
         finally { foreach (Window w in Application.Current.Windows.Cast<Window>().ToList()) w.Close(); store.Dispose(); foreach (var f in new[] { db, db + "-wal", db + "-shm" }) try { File.Delete(f); } catch { } }
         return checks;
@@ -45,6 +45,69 @@ public static class UiChecks
         row.IsDropDownOpen = true; row.SelectedIndex = 0; row.IsDropDownOpen = false;
         checks.Add(new("Main screen: each photo keeps its own size", shown && item.FinishedWidthMm == 101.6 && Field<PrintJob>(main, "_job").Items[1].FinishedWidthMm == 50.8, $"First photo {item.PresetName}, second unchanged"));
     }
+
+    // A separate database, so these profiles do not affect the other checks.
+    private static void WithStore(Action<LocalStore> act)
+    {
+        var db = Path.Combine(Path.GetTempPath(), $"snapquest-ui-{Guid.NewGuid():N}.db"); var store = new LocalStore(db);
+        try { act(store); } finally { store.Dispose(); foreach (var f in new[] { db, db + "-wal", db + "-shm" }) try { File.Delete(f); } catch { } }
+    }
+    private static void Settings(List<GeometryCheck> checks, string output, string basePath) => WithStore(store =>
+    {
+        List<PaperPreset> papers = [new("A4", 210, 297), new("4 × 6 in stock", 101.6, 152.4)]; var w = new ProfilesWindow(store, papers, ["Test printer"], "Test printer", new PrintJob(), null); Open(w);
+        ComboBox List(string name) => Field<Dictionary<string, ComboBox>>(w, "_lists").Single(l => l.Key.EndsWith("}" + name)).Value;
+        bool listed = Field<Dictionary<string, ComboBox>>(w, "_lists").Count == 4 && List("PageMediaType").Items.Count == 3;
+        Field<ComboBox>(w, "_paperBox").SelectedIndex = 1; List("PageMediaType").SelectedIndex = 2; List("PageOutputQuality").SelectedIndex = 2; var edge = Field<CheckBox>(w, "_borderless"); edge.IsChecked = true; Click(edge);
+        bool named = Field<TextBox>(w, "_name").Text == "4 × 6 in stock · Premium Glossy · Borderless · Test printer"; Press(w, "Save profile"); Picture(w, output, "ui-profile-settings.png");
+        var saved = store.ListProfiles().Single(); bool kept = saved.SettingsText == "Premium Glossy · Best · Borderless" && saved.Settings.Choices.Count == 3 && saved.Borderless;
+        Press(w, "＋ New profile"); bool fresh = List("PageMediaType").SelectedIndex == 0 && edge.IsChecked == false; Field<ListBox>(w, "_list").SelectedIndex = 0; bool again = List("PageMediaType").SelectedIndex == 2 && List("PageOutputQuality").SelectedIndex == 2 && edge.IsChecked == true; w.Close();
+
+        var main = new MainWindow(store); Open(main); var printers = Field<ComboBox>(main, "PrinterBox"); printers.ItemsSource = new List<string> { "(Choose printer)", "Test printer" }; printers.SelectedItem = "Test printer"; PrintJob Job() => Field<PrintJob>(main, "_job");
+        var profile = Field<ComboBox>(main, "ProfileBox"); profile.SelectedIndex = 1; bool paper = Job() is { PaperWidthMm: 101.6, PaperHeightMm: 152.4 } && Field<ComboBox>(main, "PaperBox").SelectedItem is PaperPreset { WidthMm: 101.6 };
+        Call(main, "AddPaths", (object)new[] { Path.Combine(basePath, "sample-portrait.jpg"), Path.Combine(basePath, "sample-landscape.jpg") }); Press(main, "4R"); var layout = Field<LayoutResult>(main, "_layout");
+        bool full = layout is { FullSheet: true, PageCount: 2 } && Field<TextBlock>(main, "SettingsText").Text == "Premium Glossy · Best · Borderless" && !Field<TextBlock>(main, "WarningsText").Text.Contains("edges may stay white"); Picture(main, output, "ui-main-4r.png");
+        bool[] steps = [listed, named, kept, fresh, again, paper, full]; checks.Add(new("Printer settings: choose, save, reopen and use", steps.All(s => s), "Steps: " + string.Join(" ", steps.Select(s => s ? "ok" : "FAILED"))));
+
+        var ask = new PrintWindow(Job(), 2, 1, new("Test printer", "<x/>", ["The printer did not accept “Best”."]), saved, []); bool all = false, one = false, told = false;
+        Dialog(ask, () => { all = ask.Sheets.SequenceEqual([0, 1]); Field<RadioButton>(ask, "_one").IsChecked = true; one = ask.Sheets.SequenceEqual([1]) && Field<Button>(ask, "_print").Content as string == "Print 1 sheet"; told = Field<TextBlock>(ask, "_check").Text.Contains("did not accept") && Field<TextBlock>(ask, "_settings").Text == saved.SettingsText; Picture(ask, output, "ui-print.png"); });
+        checks.Add(new("Print window: one page or all, and refused settings", all && one && told, "Shows sheets, printer, settings and anything to check")); main.Close();
+    });
+
+    private static void Quick(List<GeometryCheck> checks, string output, string basePath) => WithStore(store =>
+    {
+        var folder = Path.Combine(output, "ui-folder"); Directory.CreateDirectory(Path.Combine(folder, "more")); File.Copy(Path.Combine(basePath, "sample-portrait.jpg"), Path.Combine(folder, "a.jpg"), true); File.Copy(Path.Combine(basePath, "sample-landscape.jpg"), Path.Combine(folder, "more", "b.jpg"), true); File.WriteAllText(Path.Combine(folder, "notes.txt"), "x");
+        var main = new MainWindow(store); Open(main); Picture(main, output, "ui-main-empty.png"); PrintJob Job() => Field<PrintJob>(main, "_job"); LayoutResult Layout() => Field<LayoutResult>(main, "_layout"); var list = Field<ListBox>(main, "ItemsList"); var page = Field<TextBlock>(main, "PageText");
+        bool Key(Key key, bool ctrl = false) => (bool)typeof(MainWindow).GetMethod("Shortcut", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, [key, ctrl, false, false])!;
+        Call(main, "AddPaths", (object)new[] { folder }); bool added = Job().Items.Select(i => i.Name).SequenceEqual(["a.jpg", "b.jpg"]);
+        Press(main, "2 × 2"); Field<TextBox>(main, "AllCopiesBox").Text = "30"; bool copies = Job().Items.All(i => i.Quantity == 30) && Layout().PageCount == 5;
+
+        bool start = page.Text == "Page 1 of 5" && !Field<Button>(main, "PrevButton").IsEnabled; Press(main, "Next ▶"); bool next = page.Text == "Page 2 of 5"; Key(System.Windows.Input.Key.PageDown); bool key = page.Text == "Page 3 of 5"; Picture(main, output, "ui-main-pages.png");
+        var strip = Field<ListBox>(main, "SheetStrip"); bool drawn = strip.Items.Count == 5 && strip.Items.Cast<SheetThumb>().All(t => t.Image is not null) && strip.SelectedIndex == 2; strip.SelectedIndex = 4; bool jump = page.Text == "Page 5 of 5" && !Field<Button>(main, "NextButton").IsEnabled && Field<Canvas>(main, "PreviewCanvas").Children.OfType<Image>().Count() == Layout().Placements.Count(p => p.Page == 4);
+        Key(System.Windows.Input.Key.PageUp); Press(main, "◀ Previous"); bool back = page.Text == "Page 3 of 5"; Key(System.Windows.Input.Key.PageDown); Key(System.Windows.Input.Key.PageDown); Field<TextBox>(main, "AllCopiesBox").Text = "1"; bool clamp = page.Text == "Page 1 of 1" && !strip.IsVisible;
+        bool[] pages = [start, next, key, drawn, jump, back, clamp]; checks.Add(new("Review sheet: move between pages", pages.All(s => s), "Buttons, small pages and Page Up / Down; steps: " + string.Join(" ", pages.Select(s => s ? "ok" : "FAILED"))));
+
+        list.SelectedItems.Add(Job().Items[0]); Press(main, "Passport"); bool part = Job().Items[0].FinishedWidthMm == 35 && Job().Items[1].FinishedWidthMm == 50.8; Click(Visuals(main).OfType<Button>().Where(b => b.Tag == Job().Items[1] && b.Content as string == "＋").Single());
+        bool plus = Job().Items[1].Quantity == 2 && Job().Items[0].Quantity == 1 && Visuals(main).OfType<TextBox>().Single(b => b.Tag == Job().Items[1]).Text == "2"; Picture(main, output, "ui-main-ticked.png");
+        Field<Expander>(main, "MoreBox").IsExpanded = true; main.Width = 1200; main.Height = 700; Picture(main, output, "ui-main-small.png"); Field<Expander>(main, "MoreBox").IsExpanded = false; main.Width = 1500; main.Height = 900; main.UpdateLayout();
+        int before = Layout().TotalCopies; Press(main, "Fill the sheet"); bool fill = Layout().PageCount == 1 && Layout().TotalCopies > before && Job().Items[1].Quantity == 2; Job().Items[0].Quantity++; fill &= LayoutEngine.Pack(Job()).PageCount == 2; Job().Items[0].Quantity--;
+        Press(main, "Remove ticked"); bool removed = Job().Items.Single().Name == "b.jpg"; Key(System.Windows.Input.Key.Z, true); bool undone = Job().Items.Count == 2 && Job().Items[0].FinishedWidthMm == 35;
+        Key(System.Windows.Input.Key.N, true); bool cleared = Job().Items.Count == 0 && Job().PaperName == "A4" && Field<TextBlock>(main, "EmptyHint").IsVisible; Press(main, "↶ Undo"); bool returned = Job().Items.Count == 2;
+        bool[] steps = [added, copies, part, plus, fill, removed, undone, cleared, returned]; checks.Add(new("Quick steps: folder, sizes, copies, fill, remove, new job", steps.All(s => s), "Steps: " + string.Join(" ", steps.Select(s => s ? "ok" : "FAILED"))));
+
+        // Goes as far as the summary with this PC's own printer, then cancels. Nothing is sent.
+        if (Field<ComboBox>(main, "PrinterBox").SelectedIndex > 0)
+        {
+            string summary = ""; var wait = new System.Windows.Threading.DispatcherFrame(); var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) }; var limit = System.Diagnostics.Stopwatch.StartNew();
+            timer.Tick += (s, e) => { if (Application.Current.Windows.OfType<PrintWindow>().FirstOrDefault(x => x.IsLoaded) is PrintWindow ask) { if (summary == "") { summary = Field<TextBlock>(ask, "_to").Text; Picture(ask, output, "ui-print-real.png"); } ask.Close(); } if (Field<TextBlock>(main, "MessageText").Text == "Nothing was printed." || limit.ElapsedMilliseconds > 30000) { timer.Stop(); wait.Continue = false; } };
+            timer.Start(); Click(Field<Button>(main, "PrintButton")); System.Windows.Threading.Dispatcher.PushFrame(wait);
+            checks.Add(new("Print button reaches one summary, cancel prints nothing", summary.StartsWith("1 sheet on ") && Field<TextBlock>(main, "MessageText").Text == "Nothing was printed." && ((UIElement)main.Content).IsEnabled, summary));
+        }
+
+        // Phone-size photos: the first load may take a moment, changes afterwards must feel instant.
+        var big = new List<string>(); var random = new Random(1); for (int n = 0; n < 12; n++) { var path = Path.Combine(folder, $"big{n}.jpg"); if (!File.Exists(path)) { var pixels = new byte[4000 * 3000 * 3]; for (int i = 0; i < pixels.Length; i++) pixels[i] = (byte)((i / 3 % 4000 / 16 + i / 12000 / 12 + random.Next(12)) & 255); var jpg = new JpegBitmapEncoder { QualityLevel = 90 }; jpg.Frames.Add(BitmapFrame.Create(BitmapSource.Create(4000, 3000, 96, 96, PixelFormats.Bgr24, null, pixels, 12000))); using var file = File.Create(path); jpg.Save(file); } big.Add(path); }
+        Key(System.Windows.Input.Key.N, true); var watch = System.Diagnostics.Stopwatch.StartNew(); Call(main, "AddPaths", (object)big.ToArray()); long load = watch.ElapsedMilliseconds; Field<TextBox>(main, "AllCopiesBox").Text = "9"; main.UpdateLayout(); watch.Restart(); Field<TextBox>(main, "AllCopiesBox").Text = "8"; main.UpdateLayout(); long change = watch.ElapsedMilliseconds;
+        checks.Add(new("Twelve 12-megapixel photos stay quick", load < 8000 && change < 500 && Job().Items.Count == 12, $"added in {load} ms, changing copies takes {change} ms")); main.Close(); Directory.Delete(folder, true);
+    });
 
     private static void Templates(List<GeometryCheck> checks, LocalStore store, string output, string basePath)
     {
@@ -110,7 +173,11 @@ public static class UiChecks
         using var file = File.Create(Path.Combine(output, name)); var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap)); png.Save(file);
     }
     private static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
-    private static void Call(object owner, string name, params object[] args) => owner.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(owner, args);
+    private static void Call(object owner, string name, params object[] args)
+    {
+        if (owner.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(owner, args) is not Task work) return;
+        var wait = new System.Windows.Threading.DispatcherFrame(); work.ContinueWith(_ => wait.Continue = false); if (!work.IsCompleted) System.Windows.Threading.Dispatcher.PushFrame(wait); work.GetAwaiter().GetResult();
+    }
     private static IEnumerable<DependencyObject> All(DependencyObject root) => LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>().SelectMany(c => All(c).Prepend(c));
     private static IEnumerable<DependencyObject> Visuals(DependencyObject root) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(root)).Select(i => VisualTreeHelper.GetChild(root, i)).SelectMany(c => Visuals(c).Prepend(c));
     private static void Click(ButtonBase b) => b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

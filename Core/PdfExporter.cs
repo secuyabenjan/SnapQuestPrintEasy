@@ -18,7 +18,7 @@ public static class PdfExporter
         int AddText(string s) => Add(Ascii(s));
         AddText("<< /Type /Catalog /Pages 2 0 R >>"); // 1
         AddText(""); // 2 placeholder page tree
-        var pageRefs = new List<int>();
+        var pageRefs = new List<int>(); var embedded = new Dictionary<(string, double, double, bool), int>();
         for (int p = 0; p < layout.PageCount; p++)
         {
             var placed = layout.Placements.Where(x => x.Page == p).ToList();
@@ -26,9 +26,11 @@ public static class PdfExporter
             int k = 0;
             foreach (var pl in placed)
             {
+                var key = (pl.Item.Id, Math.Round(pl.Width, 3), Math.Round(pl.Height, 3), pl.AutoRotated);
+                if (embedded.TryGetValue(key, out int same)) { images.Add((pl, same, "Im" + (++k))); continue; }
                 var path = ImagePipeline.RenderCropJpeg(pl.Item, pl.Width, pl.Height, cropDir, pl.AutoRotated);
                 var bytes = File.ReadAllBytes(path); var imgId = Add(StreamObj($"<< /Type /XObject /Subtype /Image /Width {(int)Math.Round(pl.Width / 25.4 * 300)} /Height {(int)Math.Round(pl.Height / 25.4 * 300)} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode", bytes));
-                images.Add((pl, imgId, "Im" + (++k)));
+                embedded[key] = imgId; images.Add((pl, imgId, "Im" + (++k)));
             }
             double pageW = job.PaperWidthMm * 72 / 25.4, pageH = job.PaperHeightMm * 72 / 25.4;
             var c = new StringBuilder(BeginCorrection(correction, pageH));

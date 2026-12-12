@@ -12,7 +12,7 @@ public static class GeometryChecks
         foreach(var (n,w,h) in new[]{("4R",101.6,152.4),("5R",127d,177.8)})
         {
             var j=new PrintJob{ItemWidthMm=w,ItemHeightMm=h,PaperWidthMm=210,PaperHeightMm=297,CutMarks=false,Items=[new PhotoItem{SourcePath="test.jpg",PixelWidth=3000,PixelHeight=4500,Quantity=2}]};var l=LayoutEngine.Pack(j);
-            checks.Add(new($"{n} exact finished dimensions",l.Placements.Count==2&&l.Placements.All(p=>Math.Abs(p.Width-w)<.001&&Math.Abs(p.Height-h)<.001),$"{l.Placements.Count} placements at {w:0.##} × {h:0.##} mm"));
+            checks.Add(new($"{n} exact finished dimensions",l.Placements.Count==2&&l.Placements.All(p=>Math.Abs(Math.Min(p.Width,p.Height)-w)<.001&&Math.Abs(Math.Max(p.Width,p.Height)-h)<.001),$"{l.Placements.Count} placements at {w:0.##} × {h:0.##} mm"));
         }
         var multi=new PrintJob{ItemWidthMm=35,ItemHeightMm=45,PaperWidthMm=100,PaperHeightMm=100,CutMarks=false,Items=[new PhotoItem{SourcePath="one.jpg",PixelWidth=900,PixelHeight=1200,Quantity=7},new PhotoItem{SourcePath="two.jpg",PixelWidth=900,PixelHeight=1200,Quantity=5}]};var ml=LayoutEngine.Pack(multi);
         checks.Add(new("Mixed multi-page quantities preserved",ml.TotalCopies==12&&ml.Placements.Select(p=>p.Item.Id).GroupBy(x=>x).All(g=>g.Count()==(g.Key==multi.Items[0].Id?7:5))&&ml.PageCount>1,$"12 requested, {ml.TotalCopies} placed across {ml.PageCount} pages"));
@@ -48,6 +48,7 @@ public static class GeometryChecks
         checks.AddRange(TemplateChecks.Run());
         checks.AddRange(AdjustChecks.Run());
         checks.AddRange(CutLineChecks.Run());
+        checks.AddRange(PrintSettingsChecks.Run());
         return checks;
     }
 }

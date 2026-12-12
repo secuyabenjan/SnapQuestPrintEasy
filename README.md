@@ -14,22 +14,29 @@ The app is offline-first. Jobs, custom size presets, and recent paper/printer se
 
 ## Operator workflow
 
-1. Drag photos into the left panel or choose **Add photos**. Unsupported or damaged images are reported individually; other files continue importing.
-2. Set a finished preset, or type width and height. Select each item's own preset when a sheet needs mixed sizes. Enter quantities per image.
-3. Choose **Crop / rotate** to position the crop, zoom, rotate, fit the full image with borders, adjust light and colour, or check an ID photo against head guides.
-4. Review the paper preview, sheet count, errors, and PPI warnings. Geometry errors block output; low-resolution warnings can be acknowledged.
-5. Save the job if it will be reused. Export PDF for an explicit page-size proof, or choose **Print…** and check the selected driver, stock, and scaling before confirming submission.
-6. Calibrate each printer once per paper, orientation and finish (see below). Hardware verification is still pending until measured on the shop printer.
+1. Drop photos or folders anywhere in the window, or choose **Add photos** / **Add folder**. Photos load in the background. Unsupported or damaged images are reported; other files continue importing.
+2. Click a size button, or open **Custom size, spacing and cut marks** for exact dimensions. Ticked photos change on their own; with none ticked, every photo changes. Each row also has its own size and copy count. **Fill the sheet** adds copies until the last sheet is full.
+3. Choose **Crop**, or double-click a photo on the page, to position the crop, zoom, rotate, fit the full image with borders, adjust light and colour, or check an ID photo against head guides.
+4. Review every page with **Previous** / **Next**, the small pages, or Page Up / Page Down. Geometry errors block output; low-resolution warnings can be acknowledged.
+5. Press **Print**. One window shows the sheets, printer, saved settings and anything to check. All sheets go to the printer as one job. **Printer window…** opens the Windows dialog for a one-time change. **Export actual-size PDF** gives an explicit page-size proof.
+6. Save the job if it will be reused, then click **New job**.
+7. Set up and calibrate one profile per printer, paper and finish (see below). Hardware verification is still pending until measured on the shop printer.
+
+New jobs turn 4R and larger prints to match each photo's shape, and turn photos sideways on the sheet when that uses fewer sheets. Jobs saved by earlier versions keep their crop, but may now need fewer sheets. A photo the same size as the paper covers it without margin or marks.
 
 ## Printer profiles
 
-**Printer profiles and calibration…** stores one profile per printer, paper, orientation and borderless setting. The first proof prints without corrections. Four ruler readings (two 100 mm bars and a corner mark 10 mm from the left and top edges) set the size and position corrections: `scale = expected ÷ measured` and `shift = expected − measured × scale`. The check proof prints with corrections. The profile becomes **Verified** only when all four readings are within ±0.5 mm; otherwise the remaining error is added to the corrections and another check proof is needed.
+**Printer settings and profiles…** stores one profile per printer, paper, orientation and borderless setting.
+
+Each profile also keeps the print settings: paper type, quality, colour, paper source and borderless. The lists are read from the installed driver's print capabilities, so they use the printer maker's own names. **Driver settings…** opens the driver's own window and stores its complete settings (DEVMODE) with the profile. When printing, the app starts from those, applies the listed choices, the sheet's paper, its orientation and single-sided printing, then asks the driver to validate the result. Anything the driver changes or refuses is shown before printing.
+
+ The first proof prints without corrections. Four ruler readings (two 100 mm bars and a corner mark 10 mm from the left and top edges) set the size and position corrections: `scale = expected ÷ measured` and `shift = expected − measured × scale`. The check proof prints with corrections. The profile becomes **Verified** only when all four readings are within ±0.5 mm; otherwise the remaining error is added to the corrections and another check proof is needed.
 
 Corrections apply to direct printing only when the printer, paper size and orientation match the profile. They never change the job, the preview, or preflight geometry. PDFs stay exact unless **Use printer corrections in PDF** is ticked.
 
 ## Photo adjustments and ID guides
 
-**Crop / rotate** also has exposure (±2 stops, applied to light rather than screen values), brightness, contrast, saturation and **Auto levels**, which stretches the visible crop to full black and white. Settings are saved per photo with the job and applied in the crop pipeline, so preview, PDF and direct printing match. Source files are never changed.
+**Crop** also has exposure (±2 stops, applied to light rather than screen values), brightness, contrast, saturation and **Auto levels**, which stretches the visible crop to full black and white. Settings are saved per photo with the job and applied in the crop pipeline, so preview, PDF and direct printing match. Source files are never changed.
 
 ID guides appear automatically for 1 × 1 in, 2 × 2 in and 35 × 45 mm photos, and can be shown for any size. Ranges for head height and eye position are editable and remembered per photo size. Starting values are 25–35 mm head and 28–35 mm eyes for 2 × 2 in, and 32–36 mm head with eyes 50–70% up for 35 × 45 mm. Check them against the current rules of the office that will accept the photo. There is no face detection: the operator places the lines. Guides are never printed or exported.
 
@@ -52,7 +59,7 @@ dotnet run --project SnapQuestPhotoPrint.csproj -- --verify-ui .\outputs
 pdfinfo .\outputs\mixed-size-proof.pdf
 ```
 
-`--verify-export` checks JPEG decode, crop/layout output, mixed-size placements, exact A4 PDF `MediaBox`, and calibration PDF creation. It does not submit physical prints. `--verify-ui` drives the real windows with a temporary database and saves pictures of them. `scripts\verify.ps1` runs all three.
+`--verify-export` checks JPEG decode, crop/layout output, mixed-size placements, exact A4 PDF `MediaBox`, and calibration PDF creation. It does not submit physical prints. `--verify-ui` drives the real windows with a temporary database and saves pictures of them. `scripts\verify.ps1` runs all three. `--verify-printers <file.json> [part of printer name]` asks the installed drivers to accept each of their listed settings, without printing; it depends on the PC, so it is not part of `verify.ps1`.
 
 ## Current milestone boundary
 

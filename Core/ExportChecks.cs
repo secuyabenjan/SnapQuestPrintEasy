@@ -45,6 +45,7 @@ public static class ExportChecks
             }
             checks.AddRange(TemplateChecks.Output(img1,img2,output,Path.Combine(output,"crop-cache")));
             checks.AddRange(AdjustChecks.Output(img2,output,Path.Combine(output,"crop-cache")));
+            checks.AddRange(PrintSettingsChecks.Output(img1,img2,output,Path.Combine(output,"crop-cache")));
             checks.AddRange(CutLineChecks.Output(img2,output,Path.Combine(output,"crop-cache")));
             var calibration=Path.Combine(output,"calibration-proof.pdf");PdfExporter.WriteCalibration(210,297,calibration);
             checks.Add(new("Calibration proof exported",File.Exists(calibration)&&new FileInfo(calibration).Length>300,"includes 100 mm references and Actual size / 100% text"));

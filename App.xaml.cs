@@ -36,6 +36,11 @@ public partial class App : Application
             File.WriteAllText(Path.Combine(dir, "ui-checks.json"), System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             Environment.ExitCode = report.All(r => r.Passed) ? 0 : 1; Shutdown(); return;
         }
+        int probe = Array.FindIndex(uiArgs, a => a.Equals("--verify-printers", StringComparison.OrdinalIgnoreCase));
+        if (probe >= 0 && probe + 1 < uiArgs.Length)
+        {
+            File.WriteAllText(uiArgs[probe + 1], System.Text.Json.JsonSerializer.Serialize(PrinterProbe.Run(probe + 2 < uiArgs.Length ? uiArgs[probe + 2] : null), new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })); Shutdown(); return;
+        }
         base.OnStartup(e);
         var window = new MainWindow(); MainWindow = window; window.Show();
     }

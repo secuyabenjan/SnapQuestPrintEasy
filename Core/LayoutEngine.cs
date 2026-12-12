@@ -11,6 +11,7 @@ public static class LayoutEngine
     {
         if (job.Template is not null) return Place(job, job.Template);
         var result = new LayoutResult();
+        if (FullSheets(job) is LayoutResult full) return full;
         double margin = job.MarginMm, gap = job.GapMm;
         double usableW = job.PaperWidthMm - 2 * margin, usableH = job.PaperHeightMm - 2 * margin;
         if (!double.IsFinite(margin) || !double.IsFinite(gap) || margin < 0 || gap < 0)
@@ -28,22 +29,68 @@ public static class LayoutEngine
         var copies = job.Items.SelectMany(i => Enumerable.Repeat(i, i.Quantity)).ToList();
         if (copies.Count == 0) return result;
 
-        int page = 0; double x = margin, y = margin, rowHeight = 0;
+        if (!Fill(result, job, copies, usableW, usableH, false)) return result;
+        if (job.AllowRotation && result.PageCount > 1)
+        {
+            // Turning every photo sideways on the sheet sometimes fits more, such as two 4R prints on A4.
+            var turned = new LayoutResult(); if (Fill(turned, job, copies, usableW, usableH, true) && turned.PageCount < result.PageCount) result = turned;
+        }
+        if (result.Placements.Count != copies.Count) result.Errors.Add("Some copies could not be placed. Adjust paper, margins, or finished size before output.");
+        SetCutMarks(result, job);
+        foreach (var item in job.Items)
+        {
+            if (item.PixelWidth == 0 || item.PixelHeight == 0) result.Errors.Add($"{item.Name}: source image is missing or unreadable.");
+            else
+            {
+                var (iw, ih) = Finished(job, item);
+                if(item.Rotation%180!=0)(iw,ih)=(ih,iw);
+                CheckResolution(result, item, iw, ih);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>A 4R photo on 4 × 6 in paper needs no margin or cut marks, so it simply covers the sheet. Null when any photo is another size.</summary>
+    private static LayoutResult? FullSheets(PrintJob job)
+    {
+        const double near = 1; var used = job.Items.Where(i => i.Quantity != 0).ToList(); if (used.Count == 0 || used.Any(i => i.Quantity is < 0 or > 10000)) return null;
+        var result = new LayoutResult { FullSheet = true }; bool Covers(double w, double h) => Math.Abs(w - job.PaperWidthMm) <= near && Math.Abs(h - job.PaperHeightMm) <= near;
+        foreach (var item in used)
+        {
+            var (w, h) = Finished(job, item); bool turned = item.Rotation % 180 != 0; if (turned) (w, h) = (h, w);
+            bool auto = !Covers(w, h); if (auto && !(job.AllowRotation && Covers(h, w))) return null;
+            for (int n = 0; n < item.Quantity; n++) result.Placements.Add(new(item, result.Placements.Count, 0, 0, auto ? h : w, auto ? w : h, turned != auto, auto));
+            if (item.PixelWidth == 0 || item.PixelHeight == 0) result.Errors.Add($"{item.Name}: source image is missing or unreadable."); else CheckResolution(result, item, w, h);
+        }
+        result.PageCount = result.Placements.Count; return result;
+    }
+
+    public const double PhotoPrintMm = 80;
+    /// <summary>Finished size before any rotation, turned to match the photo's own shape when the job asks for that.</summary>
+    public static (double W, double H) Finished(PrintJob job, PhotoItem item)
+    {
+        double w = item.FinishedWidthMm > 0 ? item.FinishedWidthMm : job.ItemWidthMm, h = item.FinishedHeightMm > 0 ? item.FinishedHeightMm : job.ItemHeightMm;
+        bool opposite = w != h && item.PixelWidth != item.PixelHeight && w > h != item.PixelWidth > item.PixelHeight;
+        return job.MatchPhotoShape && opposite && Math.Min(w, h) >= PhotoPrintMm ? (h, w) : (w, h);
+    }
+
+    private static bool Fill(LayoutResult result, PrintJob job, List<PhotoItem> copies, double usableW, double usableH, bool turnAll)
+    {
+        double margin = job.MarginMm, gap = job.GapMm; int page = 0; double x = margin, y = margin, rowHeight = 0;
         foreach (var item in copies)
         {
-            double w = item.FinishedWidthMm > 0 ? item.FinishedWidthMm : job.ItemWidthMm;
-            double h = item.FinishedHeightMm > 0 ? item.FinishedHeightMm : job.ItemHeightMm;
+            var (w, h) = Finished(job, item);
             if (item.Rotation % 180 != 0) (w, h) = (h, w);
             bool rotated = item.Rotation % 180 != 0;
             bool autoRotated = false;
-            // Rotate only when the original trim cannot fit an empty sheet.
+            // Rotate when the original trim cannot fit an empty sheet, or when trying the whole sheet sideways.
             const double epsilon = 1e-9;
-            if (w > usableW + epsilon || h > usableH + epsilon)
+            if (w > usableW + epsilon || h > usableH + epsilon || turnAll && h <= usableW + epsilon && w <= usableH + epsilon)
             {
                 if (!job.AllowRotation || h > usableW + epsilon || w > usableH + epsilon)
                 {
                     result.Errors.Add($"{item.Name} needs {w:0.###} × {h:0.###} mm. Choose larger paper or reduce the margin.");
-                    return result;
+                    return false;
                 }
                 (w, h) = (h, w);
                 rotated = !rotated;
@@ -52,7 +99,7 @@ public static class LayoutEngine
             if (job.PrintPhotoBorder && Math.Min(w, h) <= 2 * BorderMm)
             {
                 result.Errors.Add("Photo is too small for a border.");
-                return result;
+                return false;
             }
             if (x + w > margin + usableW + epsilon)
             {
@@ -71,20 +118,7 @@ public static class LayoutEngine
             rowHeight = Math.Max(rowHeight, h);
         }
         result.PageCount = result.Placements.Count == 0 ? 0 : result.Placements.Max(p => p.Page) + 1;
-        if (result.Placements.Count != copies.Count) result.Errors.Add("Some copies could not be placed. Adjust paper, margins, or finished size before output.");
-        SetCutMarks(result, job);
-        foreach (var item in job.Items)
-        {
-            if (item.PixelWidth == 0 || item.PixelHeight == 0) result.Errors.Add($"{item.Name}: source image is missing or unreadable.");
-            else
-            {
-                var iw = item.FinishedWidthMm > 0 ? item.FinishedWidthMm : job.ItemWidthMm;
-                var ih = item.FinishedHeightMm > 0 ? item.FinishedHeightMm : job.ItemHeightMm;
-                if(item.Rotation%180!=0)(iw,ih)=(ih,iw);
-                CheckResolution(result, item, iw, ih);
-            }
-        }
-        return result;
+        return true;
     }
 
     /// <summary>Photos fill the template's slots in order, continuing onto extra sheets. Slot positions are used exactly.</summary>
@@ -157,6 +191,6 @@ public static class LayoutEngine
             else cropH = pw / aspect;
         }
         var ppi = Math.Min(cropW / (iw / 25.4), cropH / (ih / 25.4));
-        if (ppi < 300) result.Warnings.Add($"{item.Name}: effective resolution about {ppi:0} PPI (target 300). You can review and continue.");
+        if (Math.Round(ppi) < 300) result.Warnings.Add($"{item.Name}: effective resolution about {ppi:0} PPI (target 300). You can review and continue.");
     }
 }

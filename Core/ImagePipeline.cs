@@ -11,21 +11,62 @@ public static class ImagePipeline
         using var stream = File.OpenRead(path);
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         BitmapSource image = decoder.Frames[0];
-        try
-        {
-            if (image.Metadata is BitmapMetadata meta && meta.GetQuery("/app1/ifd/{ushort=274}") is ushort orientation)
-            {
-                var angle = orientation switch { 3 => 180, 6 => 90, 8 => 270, _ => 0 };
-                if (angle != 0) image = new TransformedBitmap(image, new RotateTransform(angle));
-            }
-        }
-        catch { /* Metadata is optional; decoder still produced a valid image. */ }
+        int angle = ExifAngle(decoder.Frames[0]); if (angle != 0) image = new TransformedBitmap(image, new RotateTransform(angle));
         image = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0); image.Freeze(); return image;
     }
-    public static BitmapSource Thumbnail(string path)
+    public static BitmapSource Thumbnail(string path) => Load(path).Thumbnail;
+    /// <summary>A photo ready for the screen: its real size, plus small copies for the preview and the list.</summary>
+    public sealed record LoadedPhoto(int PixelWidth, int PixelHeight, BitmapSource Preview, BitmapSource Thumbnail);
+    private const int PreviewPx = 1000, KeepPhotos = 150;
+    private static readonly Dictionary<(string, DateTime), (LoadedPhoto Photo, long Used)> Loaded = [];
+    private static readonly Dictionary<string, BitmapSource> Previews = []; private static long _clock;
+
+    /// <summary>Reads a photo once and keeps the small copies. Large JPEGs are decoded small, which is many times faster. Safe on any thread.</summary>
+    public static LoadedPhoto Load(string path)
     {
-        var source = Decode(path); var scale = Math.Min(160d / source.PixelWidth, 160d / source.PixelHeight);
-        var thumb = new TransformedBitmap(source, new ScaleTransform(scale, scale)); thumb.Freeze(); return thumb;
+        var key = (Path.GetFullPath(path), File.GetLastWriteTimeUtc(path));
+        lock (Loaded) if (Loaded.TryGetValue(key, out var hit)) { Loaded[key] = (hit.Photo, ++_clock); return hit.Photo; }
+        int w, h, angle = 0;
+        using (var stream = File.OpenRead(path))
+        {
+            var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0]; w = frame.PixelWidth; h = frame.PixelHeight; angle = ExifAngle(frame);
+        }
+        BitmapSource small;
+        using (var stream = File.OpenRead(path))
+        {
+            var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.CreateOptions = BitmapCreateOptions.PreservePixelFormat; image.StreamSource = stream;
+            if (Math.Max(w, h) > PreviewPx) { if (w >= h) image.DecodePixelWidth = PreviewPx; else image.DecodePixelHeight = PreviewPx; }
+            image.EndInit(); small = image;
+        }
+        if (angle != 0) small = new TransformedBitmap(small, new RotateTransform(angle)); if (angle % 180 != 0) (w, h) = (h, w);
+        small = Own(small, 1); var photo = new LoadedPhoto(w, h, small, Own(small, Math.Min(1, 160d / Math.Max(small.PixelWidth, small.PixelHeight))));
+        lock (Loaded)
+        {
+            Loaded[key] = (photo, ++_clock);
+            if (Loaded.Count > KeepPhotos) foreach (var old in Loaded.OrderBy(p => p.Value.Used).Take(KeepPhotos / 3).Select(p => p.Key).ToList()) Loaded.Remove(old);
+        }
+        return photo;
+        // Copies the pixels, so nothing keeps the full-size image or the file alive.
+        static BitmapSource Own(BitmapSource from, double scale)
+        {
+            if (scale < 1) from = new TransformedBitmap(from, new ScaleTransform(scale, scale)); var converted = new FormatConvertedBitmap(from, PixelFormats.Bgra32, null, 0); int stride = converted.PixelWidth * 4;
+            var pixels = new byte[stride * converted.PixelHeight]; converted.CopyPixels(pixels, stride, 0); var own = BitmapSource.Create(converted.PixelWidth, converted.PixelHeight, 96, 96, PixelFormats.Bgra32, null, pixels, stride); own.Freeze(); return own;
+        }
+    }
+    private static int ExifAngle(BitmapFrame frame)
+    {
+        try { return frame.Metadata is BitmapMetadata meta && meta.GetQuery("/app1/ifd/{ushort=274}") is ushort orientation ? orientation switch { 3 => 180, 6 => 90, 8 => 270, _ => 0 } : 0; } catch { return 0; }
+    }
+
+    /// <summary>The same crop and adjustments as the print, at screen size. Kept until the photo's settings change. Screen thread only.</summary>
+    public static BitmapSource PreviewCrop(PhotoItem item, double outWidthMm, double outHeightMm, bool autoRotate)
+    {
+        double w = autoRotate ? outHeightMm : outWidthMm, h = autoRotate ? outWidthMm : outHeightMm;
+        var key = $"{item.SourcePath}|{File.GetLastWriteTimeUtc(item.SourcePath).Ticks}|{w:0.###}|{h:0.###}|{autoRotate}|{item.CropX:R}|{item.CropY:R}|{item.Zoom:R}|{item.Rotation}|{item.FitMode}|{System.Text.Json.JsonSerializer.Serialize(item.Adjust)}";
+        if (Previews.TryGetValue(key, out var ready)) return ready;
+        double scale = Math.Min(700 / Math.Max(w, h), 8); int pxW = Math.Max(8, (int)(w * scale)), pxH = Math.Max(8, (int)(h * scale));
+        BitmapSource image = Finish(item, RenderCrop(item, Load(item.SourcePath).Preview, pxW, pxH), pxW, pxH); if (autoRotate) { image = new TransformedBitmap(image, new RotateTransform(90)); image.Freeze(); }
+        if (Previews.Count >= 200) Previews.Clear(); return Previews[key] = image;
     }
     /// <summary>Crop files are overwritten per item, so WPF's per-path image cache must be bypassed.</summary>
     public static BitmapImage LoadFresh(string path)

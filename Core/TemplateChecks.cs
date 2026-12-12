@@ -61,9 +61,9 @@ public static class TemplateChecks
         string Pdf(PrintJob job, string file) { var path = Path.Combine(output, file); PdfExporter.Write(job, LayoutEngine.Pack(job), path, cache); return System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path)); }
         int Count(string text, string part) => text.Split(part).Length - 1;
         var id = new PrintJob { Items = [Photo(portrait, 4), Photo(landscape, 5)] }; id.UseTemplate(SheetTemplate.Examples()[0]); var text = Pdf(id, "template-id-proof.pdf");
-        yield return new("Template PDF page size and photo count", Count(text, "/MediaBox [0 0 288 432]") == 2 && Count(text, "/Subtype /Image") == 9 && Count(text, " re S Q") == 9, "9 photos on two exact 4 × 6 in pages");
+        yield return new("Template PDF page size and photo count", Count(text, "/MediaBox [0 0 288 432]") == 2 && Count(text, " Do Q") == 9 && Count(text, "/Subtype /Image") == 2 && Count(text, " re S Q") == 9, "9 photos on two exact 4 × 6 in pages");
         var cards = new PrintJob { Items = [Photo(landscape, 8)] }; cards.UseTemplate(SheetTemplate.Examples()[1]); text = Pdf(cards, "template-cards-proof.pdf");
-        yield return new("Calling card template PDF", Count(text, "/MediaBox [0 0 595.2756 841.8898]") == 1 && Count(text, "/Subtype /Image") == 8, "8 cards on one exact A4 page");
+        yield return new("Calling card template PDF", Count(text, "/MediaBox [0 0 595.2756 841.8898]") == 1 && Count(text, " Do Q") == 8 && Count(text, "/Subtype /Image") == 1, "8 cards on one exact A4 page");
 
         var mixed = new PrintJob { Items = [Photo(landscape, 3)] };
         mixed.UseTemplate(new SheetTemplate { CutMarks = false, Slots = [At(10, 10, 90, 54), At(110, 10, 54, 90), new() { X = 10, Y = 110, Width = 54, Height = 90, Rotation = 90 }] }); Pdf(mixed, "template-mixed-proof.pdf");

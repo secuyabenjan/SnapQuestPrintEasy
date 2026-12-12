@@ -3,8 +3,11 @@ using System.Windows.Media.Imaging;
 
 namespace SnapQuestPhotoPrint.Core;
 
-public sealed class PhotoItem
+public sealed class PhotoItem : System.ComponentModel.INotifyPropertyChanged
 {
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+    /// <summary>Tells the photo row on screen to show the latest values.</summary>
+    public void Refresh() => PropertyChanged?.Invoke(this, new(null));
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string SourcePath { get; set; } = "";
     public string Name => Path.GetFileName(SourcePath);
@@ -23,7 +26,8 @@ public sealed class PhotoItem
     public PhotoAdjust Adjust { get; set; } = new();
     public bool FitMode { get; set; }
     [JsonIgnore] public BitmapSource? Thumbnail { get; set; }
-    [JsonIgnore] public string Info => $"{PixelWidth} × {PixelHeight} px";
+    [JsonIgnore] public string Info => Missing ? "File is missing" : $"{PixelWidth} × {PixelHeight} px";
+    [JsonIgnore] public bool Missing => !File.Exists(SourcePath);
 }
 
 public sealed class PrintJob
@@ -64,6 +68,8 @@ public sealed class PrintJob
     /// <summary>With cut marks on, draws one line per cut in the paper margins instead of marks at every photo corner.</summary>
     public bool SharedCutLines { get; set; }
     public bool AllowRotation { get; set; } = true;
+    /// <summary>Photo prints (not ID photos or cards) follow the photo: a landscape photo prints as 6 × 4. Off in jobs saved before this existed.</summary>
+    public bool MatchPhotoShape { get; set; }
     public string PrinterName { get; set; } = "(Choose printer)";
     /// <summary>The job's own copy of a fixed layout, or null to arrange photos automatically.</summary>
     public SheetTemplate? Template { get; set; }
@@ -85,6 +91,8 @@ public sealed class LayoutResult
 {
     /// <summary>What actually prints: corner marks, shared lines, or neither.</summary>
     public bool CornerMarks { get; set; }
+    /// <summary>Each photo is the same size as the paper and covers it, with no margin or marks.</summary>
+    public bool FullSheet { get; set; }
     public List<CutLine> CutLines { get; } = [];
     public List<Placement> Placements { get; } = [];
     public int PageCount { get; set; }

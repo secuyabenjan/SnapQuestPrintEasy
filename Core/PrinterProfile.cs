@@ -29,6 +29,8 @@ public sealed class PrinterProfile
     public double PaperHeightMm { get; set; } = 297;
     public string MediaNotes { get; set; } = "";
     public bool Borderless { get; set; }
+    /// <summary>Paper type, quality, colour and other driver options used for every print with this profile.</summary>
+    public PrinterSettings Settings { get; set; } = new();
     public double ScaleXPercent { get; set; } = 100;
     public double ScaleYPercent { get; set; } = 100;
     public double OffsetXMm { get; set; }
@@ -38,6 +40,16 @@ public sealed class PrinterProfile
     public ProofMeasurement? Measured { get; set; }
 
     [JsonIgnore] public PrintCorrection Correction => new(ScaleXPercent / 100, ScaleYPercent / 100, OffsetXMm, OffsetYMm);
+    /// <summary>Such as “Epson Premium Glossy · High · Color · Borderless”.</summary>
+    [JsonIgnore] public string SettingsText
+    {
+        get
+        {
+            var parts = Settings.Choices.Where(c => !c.Feature.EndsWith("}PageBorderless")).Select(c => c.Label).ToList(); if (Borderless) parts.Add("Borderless");
+            return parts.Count > 0 ? string.Join(" · ", parts) : Settings.DriverData is null ? "Printer's own default settings" : "Saved driver settings";
+        }
+    }
+    public bool Fits(PrintJob job) => FitsPaper(job.PaperWidthMm, job.PaperHeightMm);
     [JsonIgnore] public string PaperText => $"{PaperName} {(PaperWidthMm > PaperHeightMm ? "Landscape" : "Portrait")}";
     [JsonIgnore] public string CorrectionText => FormattableString.Invariant($"Size {ScaleXPercent:0.00}% across, {ScaleYPercent:0.00}% down · Shift {Math.Abs(OffsetXMm):0.00} mm {(OffsetXMm < 0 ? "left" : "right")}, {Math.Abs(OffsetYMm):0.00} mm {(OffsetYMm < 0 ? "up" : "down")}");
 
