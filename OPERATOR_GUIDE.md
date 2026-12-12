@@ -1,5 +1,7 @@
 ﻿# Snap Quest Photo Print — Quick Shop Guide
 
+The app version is in the window title and at the bottom right. Mention it when you report a problem.
+
 **Print photos in four steps.**
 
 1. **Add photos.** Drop photos or a whole folder anywhere in the window, or click **Add photos** or **Add folder**.

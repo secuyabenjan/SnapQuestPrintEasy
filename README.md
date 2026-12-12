@@ -8,6 +8,7 @@ Windows desktop application for arranging and outputting photo prints at explici
 - Targets .NET 10 LTS (supported through November 14, 2028). Building needs the .NET 10 SDK; running needs the .NET 10 Desktop Runtime. See [Microsoft's .NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy).
 - Build: `dotnet restore SnapQuestPhotoPrint.csproj --ignore-failed-sources` then `dotnet build SnapQuestPhotoPrint.csproj -c Release`.
 - Run the executable from `bin\Release\net10.0-windows\`.
+- Version: change `<Version>` in `SnapQuestPhotoPrint.csproj` (now 0.1), then run `scripts\build.ps1`. The app window, the exe details, the installer and portable file names, and Windows' installed apps list all follow it. Add the changes to `CHANGELOG.md`, and tag the release after committing, for example `git tag v0.1`.
 - Use `scripts\build.ps1` to build/publish and optionally compile the Inno Setup installer when Inno Setup 6 is installed.
 
 The app is offline-first. Jobs, custom size presets, and recent paper/printer selections are stored in `%LOCALAPPDATA%\SnapQuest\PhotoPrint\snapquest.db` using Windows' inbox `winsqlite3.dll`. Source images are not copied or edited; keep their paths available or relink them before output.

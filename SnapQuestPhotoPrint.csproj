@@ -8,7 +8,12 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>Snap Quest Photo Print</AssemblyName>
     <RootNamespace>SnapQuestPhotoPrint</RootNamespace>
-    <Version>0.1.0</Version>
+    <!-- The only place to change the version. The app, exe, installer and Windows' app list all read it. -->
+    <Version>0.1</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Snap Quest Photo Print</Product>
+    <Company>SnapQuest</Company>
+    <Copyright>© 2026 SnapQuest</Copyright>
     <ApplicationIcon />
   </PropertyGroup>
   <ItemGroup>

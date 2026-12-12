@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     public List<SizePreset> AvailablePresets => _presets;
     private string _tempDir = Path.Combine(Path.GetTempPath(), "SnapQuestPhotoPrint", Guid.NewGuid().ToString("N"));
 
+    private static string AppVersion => System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(MainWindow).Assembly)?.InformationalVersion ?? "";
     public MainWindow() : this(new LocalStore()) { }
     internal MainWindow(LocalStore store)
     {
@@ -50,7 +51,7 @@ public partial class MainWindow : Window
         if (PrinterBox.SelectedItem is string printer) _job.PrinterName = printer;
         LoadProfiles(); SyncLayout(); WarmPrinter();
         _loading=false; _job.PresetName=((SizePreset)PresetBox.SelectedItem).Name; _job.ItemWidthMm=((SizePreset)PresetBox.SelectedItem).WidthMm; _job.ItemHeightMm=((SizePreset)PresetBox.SelectedItem).HeightMm;
-        DbStatusText.Text = "SQLite · " + Path.GetFileName(_store.DatabasePath);
+        Title = $"Snap Quest Photo Print {AppVersion}"; DbStatusText.Text = $"Version {AppVersion} · SQLite · " + Path.GetFileName(_store.DatabasePath);
         RenderAll();
     }
 

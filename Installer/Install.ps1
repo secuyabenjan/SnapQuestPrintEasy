@@ -19,7 +19,7 @@ Copy-Item (Join-Path $source 'Uninstall.ps1') $uninstall -Force
 $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SnapQuestPhotoPrint'
 New-Item -Path $key -Force | Out-Null
 Set-ItemProperty $key DisplayName 'Snap Quest Photo Print'
-Set-ItemProperty $key DisplayVersion '0.1.0'
+Set-ItemProperty $key DisplayVersion (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 Set-ItemProperty $key Publisher 'SnapQuest'
 Set-ItemProperty $key InstallLocation $install
 Set-ItemProperty $key UninstallString "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstall`""

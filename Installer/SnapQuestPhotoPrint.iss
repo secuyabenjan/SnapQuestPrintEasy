@@ -1,14 +1,18 @@
 #ifndef PublishDir
   #define PublishDir "..\outputs\publish"
 #endif
+#ifndef AppVer
+  #error Run scripts\build.ps1, which passes the version from the project file.
+#endif
 [Setup]
 AppId={{0D7C39A2-5159-4B02-96CE-1E4BC9B49C02}
 AppName=Snap Quest Photo Print
-AppVersion=0.1.0
+AppVersion={#AppVer}
+VersionInfoVersion={#AppVer}
 AppPublisher=SnapQuest
 DefaultDirName={autopf}\Snap Quest Photo Print
 DefaultGroupName=Snap Quest Photo Print
-OutputBaseFilename=SnapQuestPhotoPrint-Setup-0.1.0
+OutputBaseFilename=SnapQuestPhotoPrint-Setup-{#AppVer}
 OutputDir=..\outputs\installer
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin

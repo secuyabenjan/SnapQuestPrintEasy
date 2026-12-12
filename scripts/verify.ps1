@@ -7,6 +7,8 @@ $buildDir = Join-Path $projectRoot 'outputs\build'
 dotnet build $project -c Release -o $buildDir
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 $exe = Join-Path $buildDir 'Snap Quest Photo Print.exe'
+$version = ([string]([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version).Trim()
+if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $version) { throw "The exe does not carry version $version." }
 $geom = Join-Path $out 'geometry-checks.json'
 $p = Start-Process -FilePath $exe -ArgumentList @('--verify-geometry',"`"$geom`"") -Wait -PassThru
 if ($p.ExitCode -ne 0) { Get-Content $geom; throw 'Geometry checks failed.' }
