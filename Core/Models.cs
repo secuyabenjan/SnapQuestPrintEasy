@@ -1,0 +1,80 @@
+﻿using System.Text.Json.Serialization;
+using System.Windows.Media.Imaging;
+
+namespace SnapQuestPhotoPrint.Core;
+
+public sealed class PhotoItem
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string SourcePath { get; set; } = "";
+    public string Name => Path.GetFileName(SourcePath);
+    public int PixelWidth { get; set; }
+    public int PixelHeight { get; set; }
+    public int Quantity { get; set; } = 1;
+    public string PresetName { get; set; } = "";
+    public double FinishedWidthMm { get; set; }
+    public double FinishedHeightMm { get; set; }
+    [JsonIgnore] public double OutputWidthMm { get; set; }
+    [JsonIgnore] public double OutputHeightMm { get; set; }
+    public double CropX { get; set; }
+    public double CropY { get; set; }
+    public double Zoom { get; set; } = 1;
+    public int Rotation { get; set; }
+    public double Exposure { get; set; }
+    public double Contrast { get; set; } = 1;
+    public bool FitMode { get; set; }
+    [JsonIgnore] public BitmapSource? Thumbnail { get; set; }
+    [JsonIgnore] public string Info => $"{PixelWidth} × {PixelHeight} px";
+}
+
+public sealed class PrintJob
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "Untitled job";
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+    public string PresetName { get; set; } = "ID photo · 2 × 2 in";
+    public double ItemWidthMm { get; set; } = 50.8;
+    public double ItemHeightMm { get; set; } = 50.8;
+    public string PaperName { get; set; } = "A4";
+    public double PaperWidthMm { get; set; } = 210;
+    public double PaperHeightMm { get; set; } = 297;
+    public double MarginMm { get; set; } = 5;
+    public double GapMm { get; set; } = 9;
+    public bool PrintPhotoBorder { get; set; }
+    [JsonIgnore] public bool Landscape => PaperWidthMm > PaperHeightMm;
+
+    public void SetPaper(PaperPreset stock, bool landscape)
+    {
+        PaperName = stock.Name;
+        var shortSide = Math.Min(stock.WidthMm, stock.HeightMm);
+        var longSide = Math.Max(stock.WidthMm, stock.HeightMm);
+        PaperWidthMm = landscape ? longSide : shortSide;
+        PaperHeightMm = landscape ? shortSide : longSide;
+    }
+
+    // Windows applies orientation to the unrotated media.
+    public void ApplyPaper(System.Printing.PrintTicket ticket)
+    {
+        const double scale = 96 / 25.4;
+        ticket.PageMediaSize = new System.Printing.PageMediaSize(
+            Math.Min(PaperWidthMm, PaperHeightMm) * scale, Math.Max(PaperWidthMm, PaperHeightMm) * scale);
+        ticket.PageOrientation = Landscape ? System.Printing.PageOrientation.Landscape : System.Printing.PageOrientation.Portrait;
+    }
+
+    public bool CutMarks { get; set; } = true;
+    public bool AllowRotation { get; set; } = true;
+    public string PrinterName { get; set; } = "(Choose printer)";
+    public List<PhotoItem> Items { get; set; } = [];
+}
+
+public sealed record SizePreset(string Name, double WidthMm, double HeightMm, string Behavior = "Fill");
+public sealed record PaperPreset(string Name, double WidthMm, double HeightMm);
+public sealed record Placement(PhotoItem Item, int Page, double X, double Y, double Width, double Height, bool Rotated, bool AutoRotated = false);
+public sealed class LayoutResult
+{
+    public List<Placement> Placements { get; } = [];
+    public int PageCount { get; set; }
+    public List<string> Errors { get; } = [];
+    public List<string> Warnings { get; } = [];
+    public int TotalCopies => Placements.Count;
+}
