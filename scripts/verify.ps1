@@ -1,11 +1,12 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $projectRoot 'SnapQuestPhotoPrint.csproj'
-$out = [IO.Path]::GetFullPath((Join-Path $projectRoot '..\outputs\verification'))
+$out = [IO.Path]::GetFullPath((Join-Path $projectRoot 'outputs\verification'))
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-dotnet build $project -c Release
+$buildDir = Join-Path $projectRoot 'outputs\build'
+dotnet build $project -c Release -o $buildDir
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
-$exe = Join-Path $projectRoot 'bin\Release\net8.0-windows\Snap Quest Photo Print.exe'
+$exe = Join-Path $buildDir 'Snap Quest Photo Print.exe'
 $geom = Join-Path $out 'geometry-checks.json'
 $p = Start-Process -FilePath $exe -ArgumentList @('--verify-geometry',"`"$geom`"") -Wait -PassThru
 if ($p.ExitCode -ne 0) { Get-Content $geom; throw 'Geometry checks failed.' }

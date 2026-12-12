@@ -1,5 +1,5 @@
 #ifndef PublishDir
-  #define PublishDir "..\..\outputs\publish"
+  #define PublishDir "..\outputs\publish"
 #endif
 [Setup]
 AppId={{0D7C39A2-5159-4B02-96CE-1E4BC9B49C02}
@@ -9,7 +9,7 @@ AppPublisher=SnapQuest
 DefaultDirName={autopf}\Snap Quest Photo Print
 DefaultGroupName=Snap Quest Photo Print
 OutputBaseFilename=SnapQuestPhotoPrint-Setup-0.1.0
-OutputDir=....outputsinstaller
+OutputDir=..\outputs\installer
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
 Compression=lzma2

@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $project = Join-Path $projectRoot 'SnapQuestPhotoPrint.csproj'
-$publishDir = [IO.Path]::GetFullPath((Join-Path $projectRoot '..\outputs\publish'))
-$installerDir = [IO.Path]::GetFullPath((Join-Path $projectRoot '..\outputs\installer'))
+$publishDir = [IO.Path]::GetFullPath((Join-Path $projectRoot 'outputs\publish'))
+$installerDir = [IO.Path]::GetFullPath((Join-Path $projectRoot 'outputs\installer'))
 New-Item -ItemType Directory -Force -Path $publishDir,$installerDir | Out-Null
 dotnet restore $project --ignore-failed-sources
 dotnet publish $project -c Release --no-restore -o $publishDir
