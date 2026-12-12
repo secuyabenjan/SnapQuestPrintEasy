@@ -27,6 +27,15 @@ public partial class App : Application
             var report=ExportChecks.Run(dir,AppContext.BaseDirectory); var reportPath=Path.Combine(dir,"export-checks.json"); File.WriteAllText(reportPath,System.Text.Json.JsonSerializer.Serialize(report,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
             Environment.ExitCode=report.All(r=>r.Passed)?0:1; Shutdown(); return;
         }
+        var uiArgs = Environment.GetCommandLineArgs(); int ui = Array.FindIndex(uiArgs, a => a.Equals("--verify-ui", StringComparison.OrdinalIgnoreCase));
+        if (ui >= 0)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var dir = ui + 1 < uiArgs.Length ? uiArgs[ui + 1] : Path.Combine(Environment.CurrentDirectory, "outputs"); Directory.CreateDirectory(dir);
+            var report = UiChecks.Run(dir, AppContext.BaseDirectory);
+            File.WriteAllText(Path.Combine(dir, "ui-checks.json"), System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            Environment.ExitCode = report.All(r => r.Passed) ? 0 : 1; Shutdown(); return;
+        }
         base.OnStartup(e);
         var window = new MainWindow(); MainWindow = window; window.Show();
     }

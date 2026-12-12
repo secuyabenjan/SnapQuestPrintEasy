@@ -10,7 +10,7 @@ public static class PdfExporter
     private static string N(double v) => v.ToString("0.####", Inv);
     private static byte[] Ascii(string s) => Encoding.ASCII.GetBytes(s);
     private sealed record Obj(byte[] Bytes);
-    public static void Write(PrintJob job, LayoutResult layout, string output, string cropDir)
+    public static void Write(PrintJob job, LayoutResult layout, string output, string cropDir, PrintCorrection? correction = null)
     {
         if (layout.Errors.Count > 0) throw new InvalidOperationException(string.Join(Environment.NewLine, layout.Errors));
         var objs = new List<Obj>();
@@ -31,7 +31,7 @@ public static class PdfExporter
                 images.Add((pl, imgId, "Im" + (++k)));
             }
             double pageW = job.PaperWidthMm * 72 / 25.4, pageH = job.PaperHeightMm * 72 / 25.4;
-            var c = new StringBuilder();
+            var c = new StringBuilder(BeginCorrection(correction, pageH));
             foreach (var (pl, img, name) in images)
             {
                 double x = pl.X * 72 / 25.4, y = pageH - (pl.Y + pl.Height) * 72 / 25.4;
@@ -43,9 +43,12 @@ public static class PdfExporter
                     double stroke = LayoutEngine.BorderMm * 72 / 25.4;
                     c.Append($"q 0 G {N(stroke)} w {N(x + stroke/2)} {N(y + stroke/2)} {N(w - stroke)} {N(h - stroke)} re S Q\n");
                 }
-                if (job.CutMarks) AppendMarks(c, pl, pageH);
+                if (layout.CornerMarks) AppendMarks(c, pl, pageH);
             }
-            var content = Ascii(c.ToString()); var contentId = Add(StreamObj("", content));
+            foreach (var l in layout.CutLines.Where(l => l.Page == p))
+                c.Append($"0.35 w 0 G {N(l.X1 * 72 / 25.4)} {N(pageH - l.Y1 * 72 / 25.4)} m {N(l.X2 * 72 / 25.4)} {N(pageH - l.Y2 * 72 / 25.4)} l S\n");
+            c.Append(EndCorrection(correction));
+            var content = Ascii(c.ToString()); var contentId = Add(StreamObj("<<", content));
             var xobjects = string.Join(" ", images.Select(i => $"/{i.Name} {i.ObjId} 0 R"));
             var pageId = AddText($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(pageW)} {N(pageH)}] /Resources << /XObject << {xobjects} >> >> /Contents {contentId} 0 R >>");
             pageRefs.Add(pageId);
@@ -58,31 +61,32 @@ public static class PdfExporter
         for (int i = 1; i < offsets.Count; i++) fs.Write(Ascii(offsets[i].ToString("0000000000", Inv) + " 00000 n \n"));
         fs.Write(Ascii($"trailer\n<< /Size {objs.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"));
     }
-    public static void WriteCalibration(double paperWidthMm, double paperHeightMm, string output)
+    public static void WriteCalibration(double paperWidthMm, double paperHeightMm, string output, PrintCorrection? correction = null)
     {
         var objs = new List<Obj>(); int Add(string s) { objs.Add(new Obj(Ascii(s))); return objs.Count; }
         Add("<< /Type /Catalog /Pages 2 0 R >>"); Add("");
-        int font=Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-        double w=paperWidthMm*72/25.4,h=paperHeightMm*72/25.4,unit=72/25.4;
-        double hx=Math.Min(100,Math.Max(20,paperWidthMm-20)), vy=Math.Min(100,Math.Max(20,paperHeightMm-45));
-        var c=new StringBuilder();
-        c.Append("0.8 w 0 G\n");
-        double x=10*unit,y=h-20*unit;
-        c.Append(N(x)).Append(' ').Append(N(y)).Append(" m ").Append(N(x+hx*unit)).Append(' ').Append(N(y)).Append(" l S\n");
-        c.Append(N(x)).Append(' ').Append(N(y-3*unit)).Append(" m ").Append(N(x)).Append(' ').Append(N(y+3*unit)).Append(" l S\n");
-        c.Append(N(x+hx*unit)).Append(' ').Append(N(y-3*unit)).Append(" m ").Append(N(x+hx*unit)).Append(' ').Append(N(y+3*unit)).Append(" l S\n");
-        double vx=20*unit,vy0=h-35*unit;
-        c.Append(N(vx)).Append(' ').Append(N(vy0)).Append(" m ").Append(N(vx)).Append(' ').Append(N(vy0-vy*unit)).Append(" l S\n");
-        c.Append(N(vx-3*unit)).Append(' ').Append(N(vy0)).Append(" m ").Append(N(vx+3*unit)).Append(' ').Append(N(vy0)).Append(" l S\n");
-        c.Append(N(vx-3*unit)).Append(' ').Append(N(vy0-vy*unit)).Append(" m ").Append(N(vx+3*unit)).Append(' ').Append(N(vy0-vy*unit)).Append(" l S\n");
-        c.Append("BT /F1 10 Tf ").Append(N(x)).Append(' ').Append(N(y+8*unit)).Append(" Td (Horizontal reference: ").Append(N(hx)).Append(" mm) Tj ET\n");
-        c.Append("BT /F1 10 Tf ").Append(N(vx+5*unit)).Append(' ').Append(N(vy0-vy*unit)).Append(" Td (Vertical reference: ").Append(N(vy)).Append(" mm) Tj ET\n");
-        c.Append("BT /F1 9 Tf 10 ").Append(N(h-8*unit)).Append(" Td (Print at Actual size / 100 percent. Measure both references with a ruler.) Tj ET\n");
-        int stream=objs.Count+1; objs.Add(new Obj(StreamObj("",Ascii(c.ToString()))));
-        int page=Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(w)} {N(h)}] /Resources << /Font << /F1 {font} 0 R >> >> /Contents {stream} 0 R >>");
-        objs[1]=new Obj(Ascii($"<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>"));
-        SavePdf(objs,output);
+        int font = Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        double u = 72 / 25.4, w = paperWidthMm * u, h = paperHeightMm * u;
+        var proof = new CalibrationProof(paperWidthMm, paperHeightMm);
+        var c = new StringBuilder(BeginCorrection(correction, h));
+        c.Append("0.6 w 0 G\n");
+        foreach (var l in proof.Lines) c.Append($"{N(l.X1 * u)} {N(h - l.Y1 * u)} m {N(l.X2 * u)} {N(h - l.Y2 * u)} l S\n");
+        foreach (var t in proof.Labels(correction)) c.Append($"BT /F1 {N(CalibrationProof.TextMm * u)} Tf {N(t.X * u)} {N(h - t.Y * u)} Td ({t.Text}) Tj ET\n");
+        c.Append(EndCorrection(correction));
+        int stream = objs.Count + 1; objs.Add(new Obj(StreamObj("<<", Ascii(c.ToString()))));
+        int page = Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(w)} {N(h)}] /Resources << /Font << /F1 {font} 0 R >> >> /Contents {stream} 0 R >>");
+        objs[1] = new Obj(Ascii($"<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>"));
+        SavePdf(objs, output);
     }
+    // Moves and scales the drawing from the top-left paper corner; the MediaBox stays exact.
+    private static string BeginCorrection(PrintCorrection? k, double pageH)
+    {
+        if (k is null || k.IsNone) return "";
+        const double u = 72 / 25.4;
+        string S(double v) => v.ToString("0.########", Inv);
+        return $"q {S(k.ScaleX)} 0 0 {S(k.ScaleY)} {S(k.OffsetXMm * u)} {S(pageH * (1 - k.ScaleY) - k.OffsetYMm * u)} cm\n";
+    }
+    private static string EndCorrection(PrintCorrection? k) => k is null || k.IsNone ? "" : "Q\n";
     private static void SavePdf(List<Obj> objs,string output)
     {
         using var fs=File.Create(output); fs.Write(Ascii("%PDF-1.4\n%âãÏÓ\n")); var offsets=new List<long>{0};

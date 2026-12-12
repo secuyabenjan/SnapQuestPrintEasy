@@ -20,8 +20,7 @@ public sealed class PhotoItem
     public double CropY { get; set; }
     public double Zoom { get; set; } = 1;
     public int Rotation { get; set; }
-    public double Exposure { get; set; }
-    public double Contrast { get; set; } = 1;
+    public PhotoAdjust Adjust { get; set; } = new();
     public bool FitMode { get; set; }
     [JsonIgnore] public BitmapSource? Thumbnail { get; set; }
     [JsonIgnore] public string Info => $"{PixelWidth} × {PixelHeight} px";
@@ -62,16 +61,31 @@ public sealed class PrintJob
     }
 
     public bool CutMarks { get; set; } = true;
+    /// <summary>With cut marks on, draws one line per cut in the paper margins instead of marks at every photo corner.</summary>
+    public bool SharedCutLines { get; set; }
     public bool AllowRotation { get; set; } = true;
     public string PrinterName { get; set; } = "(Choose printer)";
+    /// <summary>The job's own copy of a fixed layout, or null to arrange photos automatically.</summary>
+    public SheetTemplate? Template { get; set; }
+    public void UseTemplate(SheetTemplate? template)
+    {
+        Template = template?.Copy(); if (template is null) return;
+        PaperName = template.PaperName; PaperWidthMm = template.PaperWidthMm; PaperHeightMm = template.PaperHeightMm;
+        CutMarks = template.CutMarks; SharedCutLines = template.SharedCutLines; PrintPhotoBorder = template.PrintPhotoBorder;
+    }
     public List<PhotoItem> Items { get; set; } = [];
 }
 
 public sealed record SizePreset(string Name, double WidthMm, double HeightMm, string Behavior = "Fill");
 public sealed record PaperPreset(string Name, double WidthMm, double HeightMm);
 public sealed record Placement(PhotoItem Item, int Page, double X, double Y, double Width, double Height, bool Rotated, bool AutoRotated = false);
+/// <summary>One printed cutting line in millimetres, always outside the photos.</summary>
+public sealed record CutLine(int Page, double X1, double Y1, double X2, double Y2);
 public sealed class LayoutResult
 {
+    /// <summary>What actually prints: corner marks, shared lines, or neither.</summary>
+    public bool CornerMarks { get; set; }
+    public List<CutLine> CutLines { get; } = [];
     public List<Placement> Placements { get; } = [];
     public int PageCount { get; set; }
     public List<string> Errors { get; } = [];

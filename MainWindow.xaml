@@ -39,7 +39,7 @@
                         <Border BorderBrush="#E7EBF0" BorderThickness="0,0,0,1" Padding="0,8">
                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="58"/></Grid.ColumnDefinitions>
                                 <Border Width="38" Height="42" CornerRadius="4" Background="#E9EDF2"><Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/></Border>
-                                <StackPanel Grid.Column="1" Margin="9,1,5,0"><TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Info}" FontSize="10" Foreground="#8792A2" Margin="0,2,0,0"/><WrapPanel Margin="0,4,0,0"><Button Content="Crop / rotate" Click="Crop_Click" Tag="{Binding}" Padding="4,2" FontSize="10" HorizontalAlignment="Left"/><Button Content="Relink" Click="Relink_Click" Tag="{Binding}" Padding="4,2" FontSize="10" HorizontalAlignment="Left"/><ComboBox ItemsSource="{Binding DataContext.AvailablePresets, RelativeSource={RelativeSource AncestorType=Window}}" DisplayMemberPath="Name" SelectedValuePath="Name" SelectedValue="{Binding PresetName}" SelectionChanged="ItemPreset_Changed" Tag="{Binding}" MinWidth="120" FontSize="10" Margin="4,0,0,0" Padding="3,2"/></WrapPanel></StackPanel>
+                                <StackPanel Grid.Column="1" Margin="9,1,5,0"><TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Info}" FontSize="10" Foreground="#8792A2" Margin="0,2,0,0"/><WrapPanel Margin="0,4,0,0"><Button Content="Crop / rotate" Click="Crop_Click" Tag="{Binding}" Padding="4,2" FontSize="10" HorizontalAlignment="Left"/><Button Content="Relink" Click="Relink_Click" Tag="{Binding}" Padding="4,2" FontSize="10" HorizontalAlignment="Left"/><ComboBox ItemsSource="{Binding AvailablePresets, RelativeSource={RelativeSource AncestorType=Window}}" DisplayMemberPath="Name" SelectedValuePath="Name" SelectedValue="{Binding PresetName}" SelectionChanged="ItemPreset_Changed" Tag="{Binding}" IsEnabled="{Binding IsEnabled, ElementName=PresetBox}" MinWidth="120" FontSize="10" Margin="4,0,0,0" Padding="3,2"/></WrapPanel></StackPanel>
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center"><TextBlock Text="COPIES" FontSize="9" Foreground="#8792A2"/><TextBox Text="{Binding Quantity, Mode=OneWay}" Tag="{Binding}" TextChanged="Quantity_Changed" Margin="0,2,0,0" Padding="5,4"/></StackPanel>
                             </Grid>
                         </Border>
@@ -59,7 +59,7 @@
                         <StackPanel><TextBlock Text="Photo gap (mm)"/><TextBox x:Name="GapBox" TextChanged="Spacing_Changed"/></StackPanel>
                     </UniformGrid>
                     <CheckBox x:Name="BorderCheck" Content="Print photo border" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
-                    <WrapPanel><CheckBox x:Name="MarksCheck" Content="Cut marks" IsChecked="True" Checked="Setting_Changed" Unchecked="Setting_Changed"/><CheckBox x:Name="RotateCheck" Content="Auto-rotate photos" IsChecked="True" Checked="Setting_Changed" Unchecked="Setting_Changed" Margin="12,6,0,6"/></WrapPanel>
+                    <WrapPanel><CheckBox x:Name="MarksCheck" Content="Cut marks" IsChecked="True" Checked="Setting_Changed" Unchecked="Setting_Changed"/><CheckBox x:Name="SharedCheck" Content="Shared cut lines" ToolTip="One line per cut in the paper margins. Photos can touch, so you cut once between them." Checked="Setting_Changed" Unchecked="Setting_Changed" Margin="12,6,0,6"/><CheckBox x:Name="RotateCheck" Content="Auto-rotate photos" IsChecked="True" Checked="Setting_Changed" Unchecked="Setting_Changed" Margin="0,6,0,6"/></WrapPanel>
                     <Button Content="Custom photo and paper sizes…" Click="Advanced_Click" Padding="8,7" HorizontalAlignment="Left" Margin="0,8,0,4"/>
                 </StackPanel></ScrollViewer>
             </Border>
@@ -67,28 +67,32 @@
                 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <StackPanel>
                     <DockPanel><StackPanel><TextBlock Text="4 · REVIEW SHEET" FontSize="11" FontWeight="Bold" Foreground="#778498"/><TextBlock x:Name="SummaryText" Text="A4 · Portrait" FontSize="15" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel><TextBlock x:Name="SheetCountText" Text="0 sheets" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#536174" FontWeight="SemiBold"/></DockPanel>
-                    <UniformGrid Columns="2" Margin="0,8,0,0">
+                    <TextBlock Text="Layout" Margin="0,8,0,0"/>
+                    <DockPanel><Button Content="Edit templates…" Click="Templates_Click" DockPanel.Dock="Right" Margin="8,4,0,8"/><ComboBox x:Name="LayoutBox" SelectionChanged="Layout_Changed"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name, FallbackValue=Auto arrange}"/></DataTemplate></ComboBox.ItemTemplate></ComboBox></DockPanel>
+                    <UniformGrid Columns="2">
                         <StackPanel Margin="0,0,8,0"><TextBlock Text="Paper size"/><ComboBox x:Name="PaperBox" SelectionChanged="Paper_Changed"/></StackPanel>
                         <StackPanel><TextBlock Text="Orientation"/><ComboBox x:Name="OrientationBox" SelectionChanged="Orientation_Changed"><ComboBoxItem Content="Portrait"/><ComboBoxItem Content="Landscape"/></ComboBox></StackPanel>
                     </UniformGrid>
                     </StackPanel>
                     <Viewbox Grid.Row="1" Stretch="Uniform" Margin="12"><Canvas x:Name="PreviewCanvas" Width="794" Height="1123" Background="White"/></Viewbox>
-                    <TextBlock Grid.Row="2" Text="First sheet · Dashed margin guide does not print." Foreground="#7F8B9C" FontSize="10" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                    <TextBlock Grid.Row="2" Text="First sheet · Dashed guides do not print." Foreground="#7F8B9C" FontSize="10" HorizontalAlignment="Center" Margin="0,6,0,0"/>
                 </Grid>
             </Border>
             <Border Grid.Column="2" Background="White" CornerRadius="12" Padding="16" BorderBrush="#E4E9F0" BorderThickness="1">
-                <StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
                     <TextBlock Text="5 · CHECK THEN PRINT OR EXPORT" FontSize="11" FontWeight="Bold" Foreground="#8490A1"/>
                     <Border Background="#F2F7F3" CornerRadius="8" Padding="12" Margin="0,12,0,14"><StackPanel><TextBlock Text="LAYOUT STATUS" Foreground="#286444" FontSize="10" FontWeight="Bold"/><TextBlock x:Name="StatusText" Text="Add images to calculate the sheet." TextWrapping="Wrap" FontSize="12" Foreground="#445064" Margin="0,5,0,0"/></StackPanel></Border>
                     <TextBlock Text="FINISHED ITEM" FontSize="10" Foreground="#8793A3"/><TextBlock x:Name="FinishedSizeText" Text="50.8 × 50.8 mm" FontWeight="SemiBold" Margin="0,3,0,12"/>
-                    <TextBlock Text="PAPER / MODE" FontSize="10" Foreground="#8793A3"/><TextBlock x:Name="PaperSummaryText" Text="A4 · Portrait · Auto pack" FontWeight="SemiBold" Margin="0,3,0,12"/>
+                    <TextBlock Text="PAPER / MODE" FontSize="10" Foreground="#8793A3"/><TextBlock x:Name="PaperSummaryText" Text="A4 · Portrait · Auto arrange" FontWeight="SemiBold" Margin="0,3,0,12"/>
                     <TextBlock Text="TOTAL COPIES" FontSize="10" Foreground="#8793A3"/><TextBlock x:Name="CopiesText" Text="0" FontWeight="SemiBold" Margin="0,3,0,12"/>
-                    <TextBlock Text="PRINT PROFILE" FontSize="10" Foreground="#8793A3"/><ComboBox x:Name="PrinterBox" SelectionChanged="Printer_Changed"/>
-                    <TextBlock x:Name="PrinterInfoText" Text="Driver scaling and borderless expansion remain driver-controlled. Profile is unverified." TextWrapping="Wrap" FontSize="10" Foreground="#8490A1" Margin="0,0,0,10"/>
+                    <TextBlock Text="PRINTER" FontSize="10" Foreground="#8793A3"/><ComboBox x:Name="PrinterBox" SelectionChanged="Printer_Changed"/>
+                    <TextBlock Text="PRINTER PROFILE" FontSize="10" Foreground="#8793A3"/><ComboBox x:Name="ProfileBox" SelectionChanged="Profile_Changed"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name, FallbackValue=(No profile)}"/></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+                    <TextBlock x:Name="PrinterInfoText" TextWrapping="Wrap" FontSize="10" Foreground="#566275" Margin="0,0,0,8"/>
+                    <Button Content="Printer profiles and calibration…" Click="Profiles_Click" HorizontalAlignment="Left" Padding="8,7"/>
+                    <CheckBox x:Name="PdfCorrectionCheck" Content="Use printer corrections in PDF" FontSize="11" ToolTip="Off keeps the PDF exact. Turn on only for a PDF you will print on this same printer."/>
                     <Separator Margin="0,5,0,11"/><TextBlock Text="PREFLIGHT" FontSize="10" Foreground="#8793A3" FontWeight="Bold"/>
                     <TextBlock x:Name="WarningsText" Text="No items to check." TextWrapping="Wrap" FontSize="11" Foreground="#566275" Margin="0,7,0,0"/>
-                    <Button Content="Calibration proof…" Click="Calibration_Click" Margin="0,18,0,0" HorizontalAlignment="Left"/>
-                </StackPanel>
+                </StackPanel></ScrollViewer>
             </Border>
         </Grid>
         <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#E4E9F0" BorderThickness="0,1,0,0"><DockPanel Margin="18,0"><TextBlock Text="OFFLINE-FIRST · ACTUAL SIZE OUTPUT" FontSize="9" Foreground="#929EAE" VerticalAlignment="Center"/><TextBlock x:Name="DbStatusText" Text="Local project database ready" FontSize="9" Foreground="#929EAE" VerticalAlignment="Center" HorizontalAlignment="Right"/></DockPanel></Border>

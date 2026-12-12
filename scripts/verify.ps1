@@ -12,6 +12,8 @@ $p = Start-Process -FilePath $exe -ArgumentList @('--verify-geometry',"`"$geom`"
 if ($p.ExitCode -ne 0) { Get-Content $geom; throw 'Geometry checks failed.' }
 $p = Start-Process -FilePath $exe -ArgumentList @('--verify-export',"`"$out`"") -Wait -PassThru
 if ($p.ExitCode -ne 0) { Get-Content (Join-Path $out 'export-checks.json'); throw 'Export checks failed.' }
+$p = Start-Process -FilePath $exe -ArgumentList @('--verify-ui',"`"$out`"") -Wait -PassThru
+if ($p.ExitCode -ne 0) { Get-Content (Join-Path $out 'ui-checks.json'); throw 'Screen checks failed.' }
 if (Get-Command pdfinfo -ErrorAction SilentlyContinue) {
   $info = pdfinfo (Join-Path $out 'mixed-size-proof.pdf') | Out-String
   if ($info -notmatch '595\.276 x 841\.89 pts \(A4\)') { throw "PDF page size did not validate as A4:`n$info" }

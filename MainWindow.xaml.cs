@@ -11,7 +11,7 @@ namespace SnapQuestPhotoPrint;
 
 public partial class MainWindow : Window
 {
-    private readonly LocalStore _store = new();
+    private readonly LocalStore _store;
     private PrintJob _job = new();
     private LayoutResult _layout = new();
     private bool _busy, _loading = true;
@@ -24,8 +24,10 @@ public partial class MainWindow : Window
     public List<SizePreset> AvailablePresets => _presets;
     private string _tempDir = Path.Combine(Path.GetTempPath(), "SnapQuestPhotoPrint", Guid.NewGuid().ToString("N"));
 
-    public MainWindow()
+    public MainWindow() : this(new LocalStore()) { }
+    internal MainWindow(LocalStore store)
     {
+        _store = store;
         InitializeComponent();
         Directory.CreateDirectory(_tempDir);
         LoadReusableSettings();
@@ -42,6 +44,7 @@ public partial class MainWindow : Window
         ShowSheetSettings();
         var printers = GetPrinters(); PrinterBox.ItemsSource = printers; PrinterBox.SelectedItem = printers.FirstOrDefault(x => x == _store.GetSetting("last-printer")) ?? printers.FirstOrDefault(x => x == _job.PrinterName) ?? printers.FirstOrDefault();
         if (PrinterBox.SelectedItem is string printer) _job.PrinterName = printer;
+        LoadProfiles(); SyncLayout();
         _loading=false; _job.PresetName=((SizePreset)PresetBox.SelectedItem).Name; _job.ItemWidthMm=((SizePreset)PresetBox.SelectedItem).WidthMm; _job.ItemHeightMm=((SizePreset)PresetBox.SelectedItem).HeightMm;
         DbStatusText.Text = "SQLite · " + Path.GetFileName(_store.DatabasePath);
         RenderAll();
@@ -95,6 +98,7 @@ public partial class MainWindow : Window
         ShowSheetSettings();
         MarksCheck.IsChecked = _job.CutMarks; RotateCheck.IsChecked = _job.AllowRotation;
         PrinterBox.SelectedItem = _job.PrinterName;
+        LoadProfiles(); SyncLayout();
         _loading = false; RefreshItems(); RenderAll();
     }
     private void Undo_Click(object sender, RoutedEventArgs e) { if (_undo.Count == 0) return; _redo.Push(JsonSerializer.Serialize(_job)); Restore(_undo.Pop()); }
@@ -138,8 +142,9 @@ public partial class MainWindow : Window
     private void Crop_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as Button)?.Tag is not PhotoItem item) return;
-        CaptureUndo(); var win = new CropWindow(item) { Owner = this };
-        if (win.ShowDialog() == true) { item.CropX = win.Item.CropX; item.CropY = win.Item.CropY; item.Zoom = win.Item.Zoom; item.Rotation = win.Item.Rotation; RenderAll(); }
+        CaptureUndo(); var slot = _job.Template is null ? null : _layout.Placements.FirstOrDefault(p => p.Item == item);
+        var win = new CropWindow(item, slot is null ? 0 : slot.AutoRotated ? slot.Height : slot.Width, slot is null ? 0 : slot.AutoRotated ? slot.Width : slot.Height, _store) { Owner = this };
+        if (win.ShowDialog() == true) { item.CropX = win.Item.CropX; item.CropY = win.Item.CropY; item.Zoom = win.Item.Zoom; item.Rotation = win.Item.Rotation; item.FitMode = win.Item.FitMode; item.Adjust = win.Item.Adjust; RenderAll(); }
         else if (_undo.Count > 0) _undo.Pop();
     }
     private void Relink_Click(object sender,RoutedEventArgs e)
@@ -159,11 +164,13 @@ public partial class MainWindow : Window
         _loading = true;
         WidthBox.Text = DisplayDimension(p.WidthMm); HeightBox.Text = DisplayDimension(p.HeightMm);
         _loading = false;
-        RenderAll();
+        RefreshItems(); RenderAll();
     }
     private void ItemPreset_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || sender is not ComboBox cb || cb.Tag is not PhotoItem item || cb.SelectedItem is not SizePreset p) return;
+        // Rows also select their saved size while loading; only a choice made by staff may change it.
+        if (!cb.IsDropDownOpen && !cb.IsKeyboardFocusWithin) return;
         if (item.PresetName==p.Name && Math.Abs(item.FinishedWidthMm-p.WidthMm)<.001 && Math.Abs(item.FinishedHeightMm-p.HeightMm)<.001) return;
         CaptureUndo(); item.PresetName=p.Name; item.FinishedWidthMm=p.WidthMm; item.FinishedHeightMm=p.HeightMm; RenderAll();
     }
@@ -176,14 +183,14 @@ public partial class MainWindow : Window
         if (_loading || WidthBox is null || HeightBox is null || UnitBox is null || !double.TryParse(WidthBox.Text, out var w) || !double.TryParse(HeightBox.Text, out var h) || w <= 0 || h <= 0) return;
         CaptureUndo(); double factor = IsInches ? 25.4 : 1; _job.ItemWidthMm = w * factor; _job.ItemHeightMm = h * factor; _job.PresetName = "Custom";
         foreach (var i in _job.Items) { i.PresetName="Custom"; i.FinishedWidthMm=_job.ItemWidthMm; i.FinishedHeightMm=_job.ItemHeightMm; }
-        RenderAll();
+        RefreshItems(); RenderAll();
     }
     private void ShowSheetSettings()
     {
         OrientationBox.SelectedIndex = _job.Landscape ? 1 : 0;
         MarginBox.Text = _job.MarginMm.ToString();
         GapBox.Text = _job.GapMm.ToString();
-        BorderCheck.IsChecked = _job.PrintPhotoBorder;
+        BorderCheck.IsChecked = _job.PrintPhotoBorder; SharedCheck.IsChecked = _job.SharedCutLines; SharedCheck.IsEnabled = _job.CutMarks && _job.Template is null;
     }
 
     private void Orientation_Changed(object sender, SelectionChangedEventArgs e)
@@ -214,13 +221,67 @@ public partial class MainWindow : Window
 
     private void Paper_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || PaperBox.SelectedItem is not PaperPreset p) return;
+        if (_loading || _job.Template is not null || PaperBox.SelectedItem is not PaperPreset p) return;
         CaptureUndo(); _job.SetPaper(p, OrientationBox.SelectedIndex == 1); _store.SetSetting("last-paper",p.Name); RenderAll();
     }
     private void Printer_Changed(object sender, SelectionChangedEventArgs e)
-    { if (_loading || PrinterBox.SelectedItem is not string s) return; CaptureUndo(); _job.PrinterName = s; _store.SetSetting("last-printer",s); PrinterInfoText.Text = "Driver scaling and borderless expansion remain driver-controlled. Profile is unverified."; }
+    { if (_loading || PrinterBox.SelectedItem is not string s) return; CaptureUndo(); _job.PrinterName = s; _store.SetSetting("last-printer",s); LoadProfiles(); ShowPreflight(); }
+    // The sheet, spacing and photo size come from the template while one is in use.
+    private void SyncLayout()
+    {
+        bool was = _loading; _loading = true;
+        var list = new List<object> { "Auto arrange" }; list.AddRange(_store.ListTemplates());
+        if (_job.Template is not null && !list.Any(t => (t as SheetTemplate)?.Id == _job.Template.Id)) list.Add(_job.Template);
+        LayoutBox.ItemsSource = list; LayoutBox.SelectedItem = _job.Template is null ? list[0] : list.First(t => (t as SheetTemplate)?.Id == _job.Template.Id);
+        PaperBox.SelectedItem = _papers.FirstOrDefault(p => p.Name == _job.PaperName) ?? _papers[^1];
+        ShowSheetSettings(); MarksCheck.IsChecked = _job.CutMarks;
+        foreach (var c in new Control[] { PaperBox, OrientationBox, MarginBox, GapBox, BorderCheck, MarksCheck, RotateCheck, PresetBox, WidthBox, HeightBox, UnitBox }) c.IsEnabled = _job.Template is null;
+        _loading = was;
+    }
+    private void Layout_Changed(object sender, SelectionChangedEventArgs e) { if (!_loading) UseTemplate(LayoutBox.SelectedItem as SheetTemplate); }
+    private void UseTemplate(SheetTemplate? t) { CaptureUndo(); _job.UseTemplate(t); SyncLayout(); RenderAll(); }
+    private void Templates_Click(object sender, RoutedEventArgs e)
+    {
+        var w = new TemplatesWindow(_store, _papers, _presets, _job.Template?.Id) { Owner = this }; w.ShowDialog();
+        if (w.Chosen is not null) UseTemplate(w.Chosen);
+        else if (_job.Template is SheetTemplate now && w.SavedIds.Contains(now.Id) && _store.ListTemplates().FirstOrDefault(t => t.Id == now.Id) is SheetTemplate saved) UseTemplate(saved);
+        else SyncLayout();
+    }
+    private PrinterProfile? Profile => ProfileBox.SelectedItem as PrinterProfile;
+    private static string ProfileKey(string printer) => "last-profile:" + printer;
+    private void LoadProfiles()
+    {
+        bool was = _loading; _loading = true;
+        string printer = PrinterBox.SelectedItem as string ?? "", last = _store.GetSetting(ProfileKey(printer)) ?? "";
+        var list = new List<object> { "(No profile)" }; list.AddRange(_store.ListProfiles().Where(p => p.PrinterName == printer));
+        ProfileBox.ItemsSource = list;
+        ProfileBox.SelectedItem = list.FirstOrDefault(p => p is PrinterProfile x && x.Id == last) ?? list[0];
+        _loading = was;
+    }
+    private void Profile_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || PrinterBox.SelectedItem is not string printer) return;
+        _store.SetSetting(ProfileKey(printer), Profile?.Id ?? ""); ShowPreflight();
+    }
+    private void Profiles_Click(object sender, RoutedEventArgs e)
+    {
+        var printer = PrinterBox.SelectedItem as string ?? "";
+        var w = new ProfilesWindow(_store, _papers, PrinterBox.Items.Cast<string>().Skip(1).ToList(), printer, _job, Profile?.Id) { Owner = this };
+        w.ShowDialog();
+        // A profile just set up for the current printer is the one staff expect to print with.
+        if (w.LastSaved is PrinterProfile p && p.PrinterName == printer) _store.SetSetting(ProfileKey(printer), p.Id);
+        LoadProfiles(); ShowPreflight();
+    }
     private void Setting_Changed(object sender, RoutedEventArgs e)
-    { if (_loading || MarksCheck is null || RotateCheck is null) return; CaptureUndo(); _job.PrintPhotoBorder = BorderCheck.IsChecked == true; _job.CutMarks = MarksCheck.IsChecked == true; _job.AllowRotation = RotateCheck.IsChecked == true; RenderAll(); }
+    { if (_loading || MarksCheck is null || RotateCheck is null || SharedCheck is null) return; CaptureUndo(); _job.PrintPhotoBorder = BorderCheck.IsChecked == true; _job.CutMarks = MarksCheck.IsChecked == true; _job.AllowRotation = RotateCheck.IsChecked == true;
+        if (_job.SharedCutLines != (SharedCheck.IsChecked == true))
+        {
+            // Shared lines are meant for touching photos; corner marks need their usual gap back.
+            _job.SharedCutLines = !_job.SharedCutLines; _job.GapMm = _job.SharedCutLines ? 0 : Math.Max(_job.GapMm, 2 * LayoutEngine.MarkReachMm);
+            _loading = true; GapBox.Text = _job.GapMm.ToString(); _loading = false;
+        }
+        SharedCheck.IsEnabled = _job.CutMarks; RenderAll();
+    }
 
     private void RenderAll()
     {
@@ -234,7 +295,12 @@ public partial class MainWindow : Window
         double s = PreviewCanvas.Width / _job.PaperWidthMm;
         PreviewCanvas.Children.Add(new System.Windows.Shapes.Rectangle { Width = PreviewCanvas.Width, Height = PreviewCanvas.Height, Fill = Brushes.White, Stroke = new SolidColorBrush(Color.FromRgb(171,181,194)), StrokeThickness = 1 });
         double inset = _job.MarginMm * s;
-        if (2 * inset < Math.Min(PreviewCanvas.Width, PreviewCanvas.Height))
+        if (_job.Template is SheetTemplate template) foreach (var slot in template.Slots.Where(x => x.Width > 0 && x.Height > 0))
+        {
+            var outline = new System.Windows.Shapes.Rectangle { Width = slot.Width * s, Height = slot.Height * s, Stroke = new SolidColorBrush(Color.FromRgb(108,155,127)), StrokeThickness = 1, StrokeDashArray = [3,3], IsHitTestVisible = false };
+            Canvas.SetLeft(outline, slot.X * s); Canvas.SetTop(outline, slot.Y * s); PreviewCanvas.Children.Add(outline);
+        }
+        else if (2 * inset < Math.Min(PreviewCanvas.Width, PreviewCanvas.Height))
         {
             var guide = new System.Windows.Shapes.Rectangle
             {
@@ -250,8 +316,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                var crop = ImagePipeline.RenderCropJpeg(p.Item, p.Width, p.Height, _tempDir,p.AutoRotated);
-                var bmp = new BitmapImage(); bmp.BeginInit(); bmp.CacheOption = BitmapCacheOption.OnLoad; bmp.UriSource = new Uri(crop); bmp.EndInit(); bmp.Freeze();
+                var bmp = ImagePipeline.LoadFresh(ImagePipeline.RenderCropJpeg(p.Item, p.Width, p.Height, _tempDir, p.AutoRotated));
                 var img = new Image { Source = bmp, Width = p.Width * s, Height = p.Height * s, Stretch = Stretch.Fill };
                 Canvas.SetLeft(img, p.X * s); Canvas.SetTop(img, p.Y * s); PreviewCanvas.Children.Add(img);
                 if (_job.PrintPhotoBorder)
@@ -259,17 +324,26 @@ public partial class MainWindow : Window
                     var outline = new System.Windows.Shapes.Rectangle { Width = p.Width * s, Height = p.Height * s, Stroke = Brushes.Black, StrokeThickness = LayoutEngine.BorderMm * s, IsHitTestVisible = false };
                     Canvas.SetLeft(outline, p.X * s); Canvas.SetTop(outline, p.Y * s); PreviewCanvas.Children.Add(outline);
                 }
-                if (_job.CutMarks) DrawPreviewMarks(p, s);
+                if (_layout.CornerMarks) DrawPreviewMarks(p, s);
             }
             catch (Exception ex) { _layout.Errors.Add($"Cannot preview {p.Item.Name}: {ex.Message}"); }
         }
+        foreach (var l in _layout.CutLines.Where(l => l.Page == 0)) AddPreviewLine(l.X1, l.Y1, l.X2, l.Y2, s);
         SummaryText.Text = $"{_job.PaperName} · {_job.PaperWidthMm:0.#} × {_job.PaperHeightMm:0.#} mm · {(_job.Landscape ? "Landscape" : "Portrait")}";
         SheetCountText.Text = $"{_layout.PageCount} sheet{(_layout.PageCount == 1 ? "" : "s")}";
-        FinishedSizeText.Text = $"{_job.ItemWidthMm:0.##} × {_job.ItemHeightMm:0.##} mm";
-        PaperSummaryText.Text = $"{_job.PaperName} · Auto pack · {_job.CutMarks switch { true => "cut marks", false => "no marks" }}";
+        FinishedSizeText.Text = _job.Template is not null ? "Set by template" : $"{_job.ItemWidthMm:0.##} × {_job.ItemHeightMm:0.##} mm";
+        PaperSummaryText.Text = $"{_job.PaperName} · {(_job.Template is null ? "Auto arrange" : $"{_job.Template.Name} ({_job.Template.Slots.Count} slots)")} · {(_layout.CutLines.Count > 0 ? "shared cut lines" : _layout.CornerMarks || _layout.Placements.Count == 0 && _job.CutMarks ? "cut marks" : "no marks")}";
         CopiesText.Text = _job.Items.Sum(i => i.Quantity).ToString();
         StatusText.Text = _job.Items.Count == 0 ? "Add images to calculate the sheet." : _layout.Errors.Count > 0 ? "Geometry needs adjustment before output." : $"{_layout.TotalCopies} copies · {_layout.PageCount} sheet(s). Verify paper in the print dialog.";
-        WarningsText.Text = _layout.Errors.Count > 0 ? "BLOCKED\n• " + string.Join("\n• ", _layout.Errors.Take(4)) : _layout.Warnings.Count > 0 ? "Review before output\n• " + string.Join("\n• ", _layout.Warnings.Take(4)) : _job.Items.Count == 0 ? "No items to check." : "✓ All copies placed\n✓ Layout fits selected margins\n! Driver scale needs verification";
+        ShowPreflight();
+    }
+    private void ShowPreflight()
+    {
+        var profile = PrinterProfile.Check(Profile, PrinterBox.SelectedItem as string ?? "", _job);
+        PrinterInfoText.Text = profile.Text + (profile.UseCorrections ? "\n" + Profile!.CorrectionText : "");
+        PdfCorrectionCheck.IsEnabled = profile.UseCorrections; if (!profile.UseCorrections) PdfCorrectionCheck.IsChecked = false;
+        WarningsText.Text = _layout.Errors.Count > 0 ? "BLOCKED\n• " + string.Join("\n• ", _layout.Errors.Take(4)) : _layout.Warnings.Count > 0 ? "Review before output\n• " + string.Join("\n• ", _layout.Warnings.Take(4)) : _job.Items.Count == 0 ? "No items to check." : _job.Template is null ? "✓ All copies placed\n✓ Layout fits selected margins" : "✓ All copies placed in template slots";
+        WarningsText.Text += $"\n{(profile.Warn ? "!" : "✓")} {profile.Text}";
     }
     private void DrawPreviewMarks(Placement p, double s)
     {
@@ -277,12 +351,12 @@ public partial class MainWindow : Window
         foreach (var xx in new[] { p.X, p.X + p.Width }) foreach (var yy in new[] { p.Y, p.Y + p.Height })
         {
             double sx = xx == p.X ? -1 : 1, sy = yy == p.Y ? -1 : 1;
-            AddLine(xx + sx*g, yy, xx + sx*(g+l), yy); AddLine(xx, yy + sy*g, xx, yy + sy*(g+l));
+            AddPreviewLine(xx + sx*g, yy, xx + sx*(g+l), yy, s); AddPreviewLine(xx, yy + sy*g, xx, yy + sy*(g+l), s);
         }
-        void AddLine(double x1, double y1, double x2, double y2)
-        {
-            var shape = new System.Windows.Shapes.Line { X1=x1*s, Y1=y1*s, X2=x2*s, Y2=y2*s, Stroke=Brushes.Black, StrokeThickness=.55, IsHitTestVisible=false }; PreviewCanvas.Children.Add(shape);
-        }
+    }
+    private void AddPreviewLine(double x1, double y1, double x2, double y2, double s)
+    {
+        var shape = new System.Windows.Shapes.Line { X1=x1*s, Y1=y1*s, X2=x2*s, Y2=y2*s, Stroke=Brushes.Black, StrokeThickness=.55, IsHitTestVisible=false }; PreviewCanvas.Children.Add(shape);
     }
 
     private void SaveJob_Click(object sender, RoutedEventArgs e)
@@ -305,7 +379,8 @@ public partial class MainWindow : Window
         if (!ValidateOutput()) return;
         var dlg = new SaveFileDialog { Filter = "PDF document|*.pdf", FileName = (_job.Name == "Untitled job" ? "Photo print job" : _job.Name) + ".pdf" };
         if (dlg.ShowDialog(this) != true) return;
-        try { PdfExporter.Write(_job, _layout, dlg.FileName, _tempDir); MessageBox.Show(this, $"Actual-size PDF exported. Print at Actual size / 100% and select {_job.PaperName} ({_job.PaperWidthMm:0.#} × {_job.PaperHeightMm:0.#} mm).\n\nCheck the PDF page size in your viewer before printing.", "PDF ready", MessageBoxButton.OK, MessageBoxImage.Information); }
+        bool corrected = PdfCorrectionCheck.IsChecked == true;
+        try { PdfExporter.Write(_job, _layout, dlg.FileName, _tempDir, corrected ? Profile?.Correction : null); MessageBox.Show(this, $"{(corrected ? $"PDF exported with printer corrections for “{Profile?.Name}”. Use it only on that printer." : "Actual-size PDF exported.")} Print at Actual size / 100% and select {_job.PaperName} ({_job.PaperWidthMm:0.#} × {_job.PaperHeightMm:0.#} mm).\n\nCheck the PDF page size in your viewer before printing.", "PDF ready", MessageBoxButton.OK, MessageBoxImage.Information); }
         catch (Exception ex) { MessageBox.Show(this, "PDF export failed: " + ex.Message, "Export failed", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
     private bool ValidateOutput()
@@ -329,14 +404,15 @@ public partial class MainWindow : Window
             _job.ApplyPaper(dialog.PrintTicket);
             var ok = dialog.ShowDialog(); if (ok != true) return;
             _job.ApplyPaper(dialog.PrintTicket ??= new PrintTicket());
-            if (MessageBox.Show(this, $"Submit {_layout.PageCount} sheet(s) to {dialog.PrintQueue.Name}?\n\nPaper: {_job.PaperName} · {_job.PaperWidthMm:0.#} × {_job.PaperHeightMm:0.#} mm\nScaling: application requests native page size; driver scaling and borderless expansion cannot be verified here. Confirm 100% / Actual size in driver settings.\n\nSubmission will occur once. If status is uncertain, inspect the queue before deciding to reprint.", "Confirm print submission", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            var visuals = BuildPrintPages(_job, _layout, _tempDir);
+            var status = PrinterProfile.Check(Profile, dialog.PrintQueue.Name, _job);
+            if (MessageBox.Show(this, $"Submit {_layout.PageCount} sheet(s) to {dialog.PrintQueue.Name}?\n\nPaper: {_job.PaperName} · {_job.PaperWidthMm:0.#} × {_job.PaperHeightMm:0.#} mm\n{(status.Warn ? "CHECK FIRST: " : "")}{status.Text}\n\nConfirm 100% / Actual size in the driver settings. The app cannot check driver scaling or borderless expansion.\n\nSubmission will occur once. If status is uncertain, inspect the queue before deciding to reprint.", "Confirm print submission", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            var visuals = BuildPrintPages(_job, _layout, _tempDir, status.UseCorrections ? Profile!.Correction : null);
             foreach (var v in visuals) dialog.PrintVisual(v, "Snap Quest Photo Print · Actual size");
             MessageBox.Show(this, "Print submission completed. Verify the first sheet with a ruler before running a production batch.", "Print submitted", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex) { MessageBox.Show(this, "Print submission failed or status is uncertain:\n" + ex.Message + "\n\nCheck the printer queue and paper before manually deciding whether to reprint. No automatic retry was made.", "Print status uncertain", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
-    internal static List<DrawingVisual> BuildPrintPages(PrintJob job, LayoutResult layout, string temp)
+    internal static List<DrawingVisual> BuildPrintPages(PrintJob job, LayoutResult layout, string temp, PrintCorrection? correction = null)
     {
         double u=96/25.4, pw=job.PaperWidthMm*u, ph=job.PaperHeightMm*u; var pages=new List<DrawingVisual>();
         for(int n=0;n<layout.PageCount;n++)
@@ -345,9 +421,10 @@ public partial class MainWindow : Window
             using(var dc=v.RenderOpen())
             {
                 dc.DrawRectangle(Brushes.White,null,new Rect(0,0,pw,ph));
+                bool corrected = PushCorrection(dc, correction);
                 foreach(var p in layout.Placements.Where(x=>x.Page==n))
                 {
-                    var f=ImagePipeline.RenderCropJpeg(p.Item,p.Width,p.Height,temp,p.AutoRotated); var bi=new BitmapImage(); bi.BeginInit(); bi.CacheOption=BitmapCacheOption.OnLoad; bi.UriSource=new Uri(Path.GetFullPath(f)); bi.EndInit(); bi.Freeze();
+                    var f=ImagePipeline.RenderCropJpeg(p.Item,p.Width,p.Height,temp,p.AutoRotated); var bi=ImagePipeline.LoadFresh(f);
                     var r=new Rect(p.X*u,p.Y*u,p.Width*u,p.Height*u); dc.DrawImage(bi,r);
                     if (job.PrintPhotoBorder)
                     {
@@ -355,12 +432,35 @@ public partial class MainWindow : Window
                         r.Inflate(-stroke / 2, -stroke / 2);
                         dc.DrawRectangle(null, new Pen(Brushes.Black, stroke), r);
                     }
-                    if(job.CutMarks) DrawMarkGeometry(dc,p,u,ph);
+                    if(layout.CornerMarks) DrawMarkGeometry(dc,p,u,ph);
                 }
+                foreach (var l in layout.CutLines.Where(l => l.Page == n)) dc.DrawLine(new Pen(Brushes.Black, .5), new Point(l.X1 * u, l.Y1 * u), new Point(l.X2 * u, l.Y2 * u));
+                if (corrected) dc.Pop();
             }
             pages.Add(v);
         }
         return pages;
+    }
+    private static bool PushCorrection(DrawingContext dc, PrintCorrection? k)
+    {
+        if (k is null || k.IsNone) return false;
+        const double u = 96 / 25.4;
+        dc.PushTransform(new MatrixTransform(k.ScaleX, 0, 0, k.ScaleY, k.OffsetXMm * u, k.OffsetYMm * u)); return true;
+    }
+    internal static DrawingVisual BuildCalibrationPage(double paperWidthMm, double paperHeightMm, PrintCorrection? correction)
+    {
+        const double u = 96 / 25.4; var v = new DrawingVisual(); var proof = new CalibrationProof(paperWidthMm, paperHeightMm);
+        using var dc = v.RenderOpen();
+        dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, paperWidthMm * u, paperHeightMm * u));
+        bool corrected = PushCorrection(dc, correction); var pen = new Pen(Brushes.Black, .8);
+        foreach (var l in proof.Lines) dc.DrawLine(pen, new Point(l.X1 * u, l.Y1 * u), new Point(l.X2 * u, l.Y2 * u));
+        foreach (var t in proof.Labels(correction))
+        {
+            var text = new FormattedText(t.Text, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Arial"), CalibrationProof.TextMm * u, Brushes.Black, 1);
+            dc.DrawText(text, new Point(t.X * u, t.Y * u - text.Baseline));
+        }
+        if (corrected) dc.Pop();
+        return v;
     }
     private static void DrawMarkGeometry(DrawingContext dc, Placement p, double u, double pageH)
     {
@@ -381,14 +481,8 @@ public partial class MainWindow : Window
                     MessageBox.Show(this, "That paper name already exists. Use a unique name.");
                     return;
                 }
-                _papers.Add(q); _store.SetSetting("paper-sizes",JsonSerializer.Serialize(_papers.Where(x=>!new[]{"A4","US Letter","4 × 6 in stock","5 × 7 in stock","Custom"}.Contains(x.Name)))); PaperBox.ItemsSource=null; PaperBox.ItemsSource=_papers; PaperBox.DisplayMemberPath="Name"; PaperBox.SelectedItem=q; }
+                _papers.Add(q); _store.SetSetting("paper-sizes",JsonSerializer.Serialize(_papers.Where(x=>!new[]{"A4","US Letter","4 × 6 in stock","5 × 7 in stock","Custom"}.Contains(x.Name)))); PaperBox.ItemsSource=null; PaperBox.ItemsSource=_papers; PaperBox.DisplayMemberPath="Name"; PaperBox.SelectedItem=q; SyncLayout(); }
         }
-    }
-    private void Calibration_Click(object sender, RoutedEventArgs e)
-    {
-        var file=Path.Combine(_tempDir,"calibration-proof.pdf");
-        try { PdfExporter.WriteCalibration(_job.PaperWidthMm,_job.PaperHeightMm,file); var dlg=new SaveFileDialog {Filter="PDF document|*.pdf",FileName=$"Calibration-{_job.PaperName}.pdf"}; if(dlg.ShowDialog(this)==true) File.Copy(file,dlg.FileName,true); MessageBox.Show(this,"Print this proof at Actual size / 100%. Measure the labeled horizontal and vertical references with a ruler. Save measurements to the printer profile only after verifying a second proof.","Calibration proof",MessageBoxButton.OK,MessageBoxImage.Information); }
-        catch(Exception ex){MessageBox.Show(this,ex.Message,"Calibration proof failed");}
     }
     private static string? AskText(string title,string label,string initial)
     { var w=new TextPromptWindow(title,label,initial); return w.ShowDialog()==true?w.Value:null; }

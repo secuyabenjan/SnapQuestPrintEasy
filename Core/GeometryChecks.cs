@@ -44,6 +44,10 @@ public static class GeometryChecks
         checks.Add(new("Windows landscape ticket", ticket.PageOrientation == System.Printing.PageOrientation.Landscape &&
             Math.Abs(ticket.PageMediaSize!.Width!.Value * 25.4 / 96 - 108) < .01 &&
             Math.Abs(ticket.PageMediaSize.Height!.Value * 25.4 / 96 - 180) < .01, "108 × 180 mm media rotated once"));
+        checks.AddRange(ProfileChecks.Run());
+        checks.AddRange(TemplateChecks.Run());
+        checks.AddRange(AdjustChecks.Run());
+        checks.AddRange(CutLineChecks.Run());
         return checks;
     }
 }

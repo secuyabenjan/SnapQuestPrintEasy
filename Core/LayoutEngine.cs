@@ -6,8 +6,10 @@ public static class LayoutEngine
     public const double BorderMm = 0.2;
     public const double MarkLengthMm = 3;
     public const double MarkGapMm = 1.5;
+    public const double MarkReachMm = MarkLengthMm + MarkGapMm;
     public static LayoutResult Pack(PrintJob job)
     {
+        if (job.Template is not null) return Place(job, job.Template);
         var result = new LayoutResult();
         double margin = job.MarginMm, gap = job.GapMm;
         double usableW = job.PaperWidthMm - 2 * margin, usableH = job.PaperHeightMm - 2 * margin;
@@ -15,8 +17,10 @@ public static class LayoutEngine
             result.Errors.Add("Enter non-negative numbers for margin and gap in mm.");
         if (usableW <= 0 || usableH <= 0)
             result.Errors.Add("Reduce the margin to leave space on the paper.");
-        const double reach = MarkLengthMm + MarkGapMm;
-        if (job.CutMarks && (margin < reach || gap < 2 * reach))
+        const double reach = MarkReachMm;
+        if (job.CutMarks && job.SharedCutLines && margin < reach)
+            result.Errors.Add($"Shared cut lines need at least {reach} mm margin. Increase it or turn off cut marks.");
+        else if (job.CutMarks && !job.SharedCutLines && (margin < reach || gap < 2 * reach))
             result.Errors.Add($"Cut marks need at least {reach} mm margin and {2 * reach} mm gap. Increase both as needed or turn off cut marks.");
         if (job.Items.Any(i => i.Quantity is < 0 or > 10000))
             result.Errors.Add("Enter 0 to 10,000 copies per photo.");
@@ -68,27 +72,91 @@ public static class LayoutEngine
         }
         result.PageCount = result.Placements.Count == 0 ? 0 : result.Placements.Max(p => p.Page) + 1;
         if (result.Placements.Count != copies.Count) result.Errors.Add("Some copies could not be placed. Adjust paper, margins, or finished size before output.");
+        SetCutMarks(result, job);
         foreach (var item in job.Items)
         {
             if (item.PixelWidth == 0 || item.PixelHeight == 0) result.Errors.Add($"{item.Name}: source image is missing or unreadable.");
             else
             {
-                var dims = item.Rotation % 180 == 0 ? (item.PixelWidth, item.PixelHeight) : (item.PixelHeight, item.PixelWidth);
                 var iw = item.FinishedWidthMm > 0 ? item.FinishedWidthMm : job.ItemWidthMm;
                 var ih = item.FinishedHeightMm > 0 ? item.FinishedHeightMm : job.ItemHeightMm;
                 if(item.Rotation%180!=0)(iw,ih)=(ih,iw);
-                var aspect = iw / ih;
-                var sourceAspect = (double)dims.Item1 / dims.Item2;
-                double cropW = dims.Item1, cropH = dims.Item2;
-                if (!item.FitMode)
-                {
-                    if (sourceAspect > aspect) cropW = dims.Item2 * aspect;
-                    else cropH = dims.Item1 / aspect;
-                }
-                var ppi = Math.Min(cropW / (iw / 25.4), cropH / (ih / 25.4));
-                if (ppi < 300) result.Warnings.Add($"{item.Name}: effective resolution about {ppi:0} PPI (target 300). You can review and continue.");
+                CheckResolution(result, item, iw, ih);
             }
         }
         return result;
+    }
+
+    /// <summary>Photos fill the template's slots in order, continuing onto extra sheets. Slot positions are used exactly.</summary>
+    private static LayoutResult Place(PrintJob job, SheetTemplate template)
+    {
+        var result = new LayoutResult(); result.Errors.AddRange(template.Validate());
+        if (job.Items.Any(i => i.Quantity is < 0 or > 10000)) result.Errors.Add("Enter 0 to 10,000 copies per photo.");
+        if (result.Errors.Count > 0) return result;
+        int n = 0, slots = template.Slots.Count;
+        foreach (var item in job.Items.SelectMany(i => Enumerable.Repeat(i, i.Quantity)))
+        {
+            var s = template.Slots[n % slots];
+            result.Placements.Add(new Placement(item, n / slots, s.X, s.Y, s.Width, s.Height, s.Rotation % 180 != 0, s.Rotation % 180 != 0)); n++;
+        }
+        result.PageCount = (n + slots - 1) / slots;
+        foreach (var item in job.Items.Where(i => i.PixelWidth == 0 || i.PixelHeight == 0)) result.Errors.Add($"{item.Name}: source image is missing or unreadable.");
+        if (result.Errors.Count > 0) return result;
+        foreach (var group in result.Placements.GroupBy(p => p.Item))
+        {
+            var big = group.MaxBy(p => p.Width * p.Height)!;
+            CheckResolution(result, big.Item, big.AutoRotated ? big.Height : big.Width, big.AutoRotated ? big.Width : big.Height);
+        }
+        SetCutMarks(result, job);
+        if (template.NeedsBorderless) result.Warnings.Add("Some slots are very close to the paper edge. Use borderless printing or the edges may be cut off.");
+        return result;
+    }
+    private static void SetCutMarks(LayoutResult result, PrintJob job)
+    {
+        if (!job.CutMarks || result.Placements.Count == 0) return;
+        if (!job.SharedCutLines) { result.CornerMarks = true; return; }
+        var pages = result.Placements.GroupBy(p => p.Page).Select(g => (Page: g.Key, Photos: g.Select(p => (p.X, p.Y, p.Width, p.Height)).ToList())).ToList();
+        if (pages.All(p => LinesUp(p.Photos))) { foreach (var p in pages) result.CutLines.AddRange(SharedLines(p.Page, p.Photos, job.PaperWidthMm, job.PaperHeightMm)); return; }
+        result.CornerMarks = pages.All(p => RoomForCorners(p.Photos));
+        result.Warnings.Insert(0, "Photos do not line up in a grid, so shared cut lines cannot be used. " + (result.CornerMarks ? "Corner marks will print instead." : "No cut marks will print. Use one photo size, or turn off shared cut lines and use a 9 mm gap."));
+    }
+
+    /// <summary>True when every straight cut across the sheet, at each photo edge, misses the inside of every photo.</summary>
+    public static bool LinesUp(List<(double X, double Y, double Width, double Height)> photos)
+    {
+        const double e = .01;
+        return Cuts(photos.Select(p => (p.X, p.Width))).All(x => !photos.Any(p => x > p.X + e && x < p.X + p.Width - e))
+            && Cuts(photos.Select(p => (p.Y, p.Height))).All(y => !photos.Any(p => y > p.Y + e && y < p.Y + p.Height - e));
+    }
+    private static List<double> Cuts(IEnumerable<(double At, double Size)> edges)
+    {
+        var cuts = new List<double>();
+        foreach (var v in edges.SelectMany(p => new[] { p.At, p.At + p.Size }).Order()) if (cuts.Count == 0 || v - cuts[^1] > .01) cuts.Add(v);
+        return cuts;
+    }
+    private static bool RoomForCorners(List<(double X, double Y, double Width, double Height)> photos)
+    {
+        const double gap = 2 * MarkReachMm - .001;
+        return !photos.Where((a, i) => photos.Skip(i + 1).Any(b => a.X < b.X + b.Width + gap && b.X < a.X + a.Width + gap && a.Y < b.Y + b.Height + gap && b.Y < a.Y + a.Height + gap)).Any();
+    }
+
+    /// <summary>For each cut, a line from the paper edge to just short of the photos, on both sides of the sheet.</summary>
+    public static IEnumerable<CutLine> SharedLines(int page, List<(double X, double Y, double Width, double Height)> photos, double paperW, double paperH)
+    {
+        double left = photos.Min(p => p.X) - MarkGapMm, top = photos.Min(p => p.Y) - MarkGapMm, right = photos.Max(p => p.X + p.Width) + MarkGapMm, bottom = photos.Max(p => p.Y + p.Height) + MarkGapMm;
+        foreach (var x in Cuts(photos.Select(p => (p.X, p.Width)))) { yield return new(page, x, 0, x, top); yield return new(page, x, bottom, x, paperH); }
+        foreach (var y in Cuts(photos.Select(p => (p.Y, p.Height)))) { yield return new(page, 0, y, left, y); yield return new(page, right, y, paperW, y); }
+    }
+    private static void CheckResolution(LayoutResult result, PhotoItem item, double iw, double ih)
+    {
+        var (pw, ph) = item.Rotation % 180 == 0 ? (item.PixelWidth, item.PixelHeight) : (item.PixelHeight, item.PixelWidth);
+        double aspect = iw / ih, sourceAspect = (double)pw / ph, cropW = pw, cropH = ph;
+        if (!item.FitMode)
+        {
+            if (sourceAspect > aspect) cropW = ph * aspect;
+            else cropH = pw / aspect;
+        }
+        var ppi = Math.Min(cropW / (iw / 25.4), cropH / (ih / 25.4));
+        if (ppi < 300) result.Warnings.Add($"{item.Name}: effective resolution about {ppi:0} PPI (target 300). You can review and continue.");
     }
 }
