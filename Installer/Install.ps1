@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $runtime = (& dotnet --list-runtimes 2>$null | Out-String)
-if ($LASTEXITCODE -ne 0 -or $runtime -notmatch 'Microsoft\.WindowsDesktop\.App 8\.') {
+if ($LASTEXITCODE -ne 0 -or $runtime -notmatch 'Microsoft\.WindowsDesktop\.App 10\.') {
   Add-Type -AssemblyName PresentationFramework
-  [System.Windows.MessageBox]::Show('Install the .NET 8 Desktop Runtime, then run setup again. The installer works offline and does not download runtimes.','Snap Quest Photo Print setup','OK','Information') | Out-Null
+  [System.Windows.MessageBox]::Show('Install the .NET 10 Desktop Runtime, then run setup again. The installer works offline and does not download runtimes.','Snap Quest Photo Print setup','OK','Information') | Out-Null
   exit 1
 }
 $install = Join-Path $env:LOCALAPPDATA 'Programs\Snap Quest Photo Print'
